@@ -1,0 +1,294 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { resolve } from 'node:path';
+import { protectLlmSentence } from '../src/translation/formula-protection.ts';
+import { createIncrementalDecoder, decodeTranslations } from '../src/translation/output.ts';
+
+const { outputFiles } = await build({
+  stdin: {
+    contents: `
+      export { prepareTranslation, packBatches, buildBatchContext } from './src/translation/task-engine';
+      export { createLlmEngine } from './src/translation/engines/llm';
+      export { normalizeTranslationMarkdown } from './src/translation/markdown';
+    `,
+    resolveDir: process.cwd(),
+  },
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  write: false,
+  alias: { '@': resolve('src') },
+  plugins: [
+    {
+      name: 'llm-mock',
+      setup(b) {
+        b.onLoad({ filter: /\/model-client\.ts$/ }, () => ({
+          contents: `
+            export function createModelClient(connection) {
+              return {
+                async generate() { return { elapsedMs: 0 }; },
+                async translate(req, signal) {
+                  return globalThis.__mockTranslate(connection, req, signal);
+                }
+              };
+            }
+          `,
+        }));
+      },
+    },
+  ],
+});
+const { prepareTranslation, packBatches, buildBatchContext, createLlmEngine } = await import(
+  'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
+);
+
+const anchor = (page = 0) => ({
+  documentId: 'doc-1',
+  fileVersion: 'v1',
+  pages: [{ pageIndex: page, rects: [{ x: 10, y: 20, width: 100, height: 12 }] }],
+});
+
+const sentence = (id, source, paragraphId = 'p1', kind = 'text', page = 0) => ({
+  id,
+  paragraphId,
+  source,
+  kind,
+  anchor: anchor(page),
+  approximate: false,
+  warnings: [],
+});
+
+test('short context windows and small maxOutputTokens automatically scale down batch size and context budget', () => {
+  const makeResolved = (modelOverrides, runtimeOverrides = {}) => ({
+    kind: 'llm',
+    key: 'llm:m1',
+    label: 'Test',
+    revision: 'r1',
+    connection: {
+      key: 'k',
+      endpoint: { id: 'e1', presetId: 'custom', protocol: 'openai-chat', baseUrl: 'https://api.example/v1' },
+      model: {
+        id: 'm1',
+        endpointId: 'e1',
+        modelId: 'small-ctx-model',
+        label: 'Small',
+        vision: false,
+        reasoning: { kind: 'none' },
+        showInDiscussion: true,
+        ...modelOverrides,
+      },
+      view: {
+        revision: 'r1',
+        endpoints: [],
+        models: [],
+        defaultModelId: 'm1',
+        features: [],
+        prompts: [],
+        runtime: { timeoutSec: 60, concurrency: 2, maxOutputTokens: null, ...runtimeOverrides },
+        sync: { enabled: false, webdavUrl: '', username: '', hasPassword: false, uploadPdfs: false },
+      },
+    },
+  });
+
+  // 1. Tiny 2048-token context model
+  const tiny = prepareTranslation(makeResolved({ contextWindow: 2048 }), 'zh-CN');
+  assert.ok(tiny.characters < 1000, `expected <1000 chars for 2k window, got ${tiny.characters}`);
+  assert.ok(tiny.sentences <= 14, `expected <=14 sentences for 2k window, got ${tiny.sentences}`);
+  assert.ok(tiny.maxContextCharacters < 1200, `expected compact context for 2k window, got ${tiny.maxContextCharacters}`);
+
+  // 2. 4096-token context model
+  const ctx4k = prepareTranslation(makeResolved({ contextWindow: 4096 }), 'zh-CN');
+  assert.ok(ctx4k.characters > tiny.characters && ctx4k.characters < 2000);
+  assert.ok(ctx4k.maxContextCharacters < 3000);
+
+  // 3. Large 128k model with small explicit maxOutputTokens (512)
+  const cappedOut = prepareTranslation(
+    makeResolved({ contextWindow: 128000, maxOutputTokens: 16384 }, { maxOutputTokens: 512 }),
+    'zh-CN',
+  );
+  assert.ok(cappedOut.characters <= 600, `small output token cap must shrink batch chars, got ${cappedOut.characters}`);
+  assert.ok(cappedOut.sentences <= 10);
+
+  // 4. Large 128k model with reasoning that CANNOT be turned off ('auto') reserves thinking room
+  const autoReasoner = prepareTranslation(
+    makeResolved({ contextWindow: 16384, maxOutputTokens: 2048, reasoning: { kind: 'auto' } }),
+    'zh-CN',
+  );
+  const nonReasoner = prepareTranslation(
+    makeResolved({ contextWindow: 16384, maxOutputTokens: 2048, reasoning: { kind: 'none' } }),
+    'zh-CN',
+  );
+  assert.ok(autoReasoner.characters < nonReasoner.characters, 'always-thinking model reserves output tokens for CoT');
+
+  // 5. Large 128k model with generous output keeps full batch limits
+  const full = prepareTranslation(
+    makeResolved({ contextWindow: 128000, maxOutputTokens: 32768 }),
+    'zh-CN',
+  );
+  assert.equal(full.characters, 6000);
+  assert.equal(full.sentences, 24);
+  assert.equal(full.maxContextCharacters, 8000);
+
+  // Verify packBatches splits a 3000-char page into multiple small batches for the 2k model
+  const manySentences = Array.from({ length: 12 }, (_, i) =>
+    sentence(`s${i}`, `Sentence ${i}: ` + 'scientific content words '.repeat(12)),
+  );
+  const packedTiny = packBatches(manySentences, tiny);
+  const packedFull = packBatches(manySentences, full);
+  assert.ok(packedTiny.length >= 4);
+  assert.equal(packedFull.length, 1);
+});
+
+test('buildBatchContext includes title, section heading and split-paragraph neighbors without duplicating batch sentences', () => {
+  const paper = {
+    documentId: 'doc-1',
+    fileVersion: 'v1',
+    version: 'layout-sentences-2',
+    pageCount: 2,
+    warnings: [],
+    sentences: [
+      sentence('h0', 'Attention Is All You Need', 'b0', 'heading', 0),
+      sentence('s1', 'Intro sentence.', 'p0', 'text', 0),
+      sentence('h1', '3.1 Scaled Dot-Product Attention', 'b1', 'heading', 1),
+      sentence('s2', 'First sentence of paragraph.', 'p1', 'text', 1),
+      sentence('s3', 'Second sentence in batch.', 'p1', 'text', 1),
+      sentence('s4', 'Third sentence in batch.', 'p1', 'text', 1),
+      sentence('s5', 'Trailing sentence after batch.', 'p2', 'text', 1),
+    ],
+  };
+  const ctx = buildBatchContext(paper, [paper.sentences[4], paper.sentences[5]], 4000);
+  assert.match(ctx, /\[Title\] Attention Is All You Need/);
+  assert.match(ctx, /\[Section\] 3\.1 Scaled Dot-Product Attention/);
+  assert.match(ctx, /First sentence of paragraph\./);
+  assert.match(ctx, /Trailing sentence after batch\./);
+  assert.doesNotMatch(ctx, /Second sentence in batch\./, 'must not duplicate sentences already inside the batch');
+  assert.equal(buildBatchContext(paper, [paper.sentences[4]], 0), '');
+});
+
+test('inline formula, LaTeX, URL and DOI protection preserves math & prose, escapes Markdown underscores, and rejects lost placeholders', () => {
+  // 1. Explicit LaTeX + URL + DOI
+  const src1 = 'We optimize $L(\\theta) = \\sum_{i=1}^n \\ell_i(\\theta)$ (code at https://github.com/org/my_repo_v1, DOI: 10.1145/3581783.3612000).';
+  const p1 = protectLlmSentence(src1);
+  assert.equal(p1.hasPlaceholders, true);
+  assert.equal(p1.count, 3);
+  assert.match(p1.masked, /We optimize \{v0\} \(code at \{v1\}, DOI: \{v2\}\)\./);
+
+  // Model wraps {v0} in $...$ by mistake — must NOT turn into $$...$$ display math!
+  const restored1 = p1.restoreComplete('我们优化 ${v0}$（代码见 {v1}，DOI：{v2}）。');
+  assert.equal(restored1.ok, true);
+  assert.ok(!restored1.text.includes('$$'), 'must not double-wrap $...$ into $$...$$');
+  assert.match(restored1.text, /\$L\(\\theta\) = \\sum_\{i=1\}\^n \\ell_i\(\\theta\)\$/);
+  assert.match(restored1.text, /my\\_repo\\_v1/, 'underscores in literal URLs are Markdown-escaped');
+
+  // 2. Extracted PDF symbolic equations without $ delimiters
+  const src2 = 'For any x_i ∈ ℝ^d with α_t ≤ 0.05, convergence holds.';
+  const p2 = protectLlmSentence(src2);
+  assert.equal(p2.hasPlaceholders, true);
+  assert.doesNotMatch(p2.masked, /ℝ|≤/);
+  assert.match(p2.masked, /For any .* with .*, convergence holds\./);
+  const restored2 = p2.restoreComplete('对任意满足 {v1} 的 {v0}，收敛成立。');
+  assert.equal(restored2.ok, true);
+  assert.match(restored2.text, /x\\_i ∈ ℝ\^d/);
+  assert.match(restored2.text, /α\\_t ≤ 0\.05/);
+
+  // 3. Prose containing '=' with multi-letter English words is NOT masked so prose never goes untranslated
+  const proseEq = 'Here Precision = TP / (TP + FP) measures positive predictive accuracy.';
+  const p3 = protectLlmSentence(proseEq);
+  assert.match(p3.masked, /Precision/, 'prose words must not be swallowed into formula placeholders');
+
+  // 4. Dropped or invented placeholder fails strict verification
+  assert.equal(p1.restoreComplete('我们优化 {v0}（缺少后两个占位符）。').ok, false);
+  assert.equal(p1.restoreComplete('我们优化 {v0} {v1} {v2} {v9}。').ok, false);
+});
+
+test('incremental NDJSON decoder matches full decoder on 1-char streaming, repairs unescaped LaTeX backslashes, and accepts JSON arrays', () => {
+  const ids = new Set(['s1', 's2', 's3']);
+  // Note single backslashes in raw wire string: \frac, \beta, \theta, \alpha, \in, \mathbb
+  const wire =
+    '```json\n' +
+    '{"id":"s1","text":"最小化 $\\frac{\\alpha + \\beta}{\\theta}$ 且 $x \\in \\mathbb{R}^d$","inferredMath":false}\n' +
+    '{"inferredMath":true,"id":"s2","text":"第二句 $\\nabla f(x) \\neq 0$"}\n' +
+    '{"id":"extra-ignored","text":"恶意注入"}\n' +
+    '{"id":"s3","text":"第三句正常完成","inferredMath":false}\n' +
+    '```';
+
+  const inc = createIncrementalDecoder(ids);
+  let emissions = 0;
+  for (const ch of wire) {
+    const changed = inc.push(ch);
+    for (const item of changed) {
+      emissions++;
+      assert.ok(ids.has(item.id));
+    }
+  }
+  const final = inc.finish();
+  assert.ok(emissions > 5);
+  assert.equal(final.completed.size, 3);
+  assert.equal(final.completed.get('s1').text, '最小化 $\\frac{\\alpha + \\beta}{\\theta}$ 且 $x \\in \\mathbb{R}^d$');
+  assert.equal(final.completed.get('s2').text, '第二句 $\\nabla f(x) \\neq 0$');
+  assert.equal(final.completed.get('s2').inferredMath, true);
+  assert.equal(final.completed.get('s3').text, '第三句正常完成');
+
+  // Full decoder agrees identically:
+  const full = decodeTranslations(wire, ids);
+  assert.deepEqual([...final.completed.entries()], [...full.entries()]);
+
+  // JSON array fallback:
+  const arr = decodeTranslations('[{"id":"s1","text":"数组一"},{"id":"s2","text":"数组二"}]', ids);
+  assert.equal(arr.get('s1').text, '数组一');
+  assert.equal(arr.get('s2').text, '数组二');
+});
+
+test('LLM engine recovers via unmasked single-sentence simplified fallback when batch drops a placeholder or breaks NDJSON', async () => {
+  const calls = [];
+  globalThis.__mockTranslate = async (_conn, req) => {
+    calls.push({ system: req.system, text: req.text });
+    if (calls.length === 1) {
+      // Round 0 batch of 2 sentences: s1 succeeds, s2 drops its {v0} placeholder!
+      await req.onText(
+        '{"id":"s1","text":"第一句译文","inferredMath":false}\n' +
+          '{"id":"s2","text":"这句漏掉了公式占位符","inferredMath":false}\n',
+      );
+      return;
+    }
+    // Round 1 single-sentence fallback for s2: unmasked plain Markdown response (no JSON!)
+    await req.onText('当 $x = 1$ 时收敛。');
+  };
+
+  const conn = {
+    key: 'k',
+    endpoint: { id: 'e', presetId: 'deepseek', protocol: 'openai-chat', baseUrl: 'https://api.deepseek.com/v1' },
+    model: { id: 'm', endpointId: 'e', modelId: 'deepseek-v4-flash', label: 'DS', vision: false, reasoning: { kind: 'none' }, showInDiscussion: true },
+    view: { features: [], prompts: [], runtime: { timeoutSec: 30, concurrency: 2, maxOutputTokens: null } },
+  };
+  const engine = createLlmEngine(conn, { maxContextCharacters: 2000, protectFormulas: true });
+  const s1 = sentence('s1', 'First plain sentence.');
+  const s2 = sentence('s2', 'Converges when $x = 1$.');
+  const results = new Map();
+
+  // Round 0: batch fails with content error because s2 dropped {v0}, while s1 completed cleanly
+  await assert.rejects(
+    () =>
+      engine.translate(
+        { sentences: [s1, s2], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'u1', retryRound: 0 },
+        async (out) => {
+          for (const item of out.sentences) if (item.complete) results.set(item.id, item.text);
+        },
+      ),
+    /未完成的句子/,
+  );
+  assert.equal(results.get('s1'), '第一句译文');
+  assert.equal(results.has('s2'), false, 'corrupted placeholder sentence must not be marked complete');
+
+  // Round 1: scheduler retries only remaining [s2] with retryRound=1 -> uses unmasked single-sentence plain Markdown fallback!
+  await engine.translate(
+    { sentences: [s2], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'u1', retryRound: 1 },
+    async (out) => {
+      for (const item of out.sentences) if (item.complete) results.set(item.id, item.text);
+    },
+  );
+  assert.equal(results.get('s2'), '当 $x = 1$ 时收敛。');
+  assert.match(calls[1].system, /Do NOT output JSON/);
+  assert.equal(calls[1].text, 'Converges when $x = 1$.', 'unmasked retry sends original formula directly');
+});
