@@ -170,7 +170,17 @@ export interface RuntimeConfig {
   /** null: the model's own default. */
   maxOutputTokens: number | null;
   /** LLM translation only. Missing values use conservative defaults. */
-  translation?: { batchSentences: number; batchCharacters: number; requestsPerMinute: number };
+  translation?: {
+    batchSentences: number;
+    batchCharacters: number;
+    requestsPerMinute: number;
+    /** Default 'off': disable or minimize thinking for translation without changing discussion defaults. */
+    thinking?: 'off' | 'follow';
+    /** Default true: protect reliably identified inline formulas, LaTeX and URLs with placeholders. */
+    protectFormulas?: boolean;
+    /** Default true: continue active document/page translation in background when switching papers. */
+    continueInBackground?: boolean;
+  };
   /** Machine translation APIs. Missing values use the defaults in MACHINE_TRANSLATION_DEFAULTS. */
   machineTranslation?: MachineTranslationConfig;
 }

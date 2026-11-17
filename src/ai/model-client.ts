@@ -14,6 +14,12 @@ export function createModelClient(connection: Connection) {
       streamTranslationText(connection, [
         { role: 'system', content: request.system },
         { role: 'user', content: request.text },
-      ], signal, request.onText, { sessionId: request.sessionId, onDiagnostics: request.onDiagnostics }),
+      ], signal, request.onText, {
+        sessionId: request.sessionId,
+        onDiagnostics: request.onDiagnostics,
+        minIntervalMs: request.minIntervalMs,
+        estimatedTokens: request.estimatedTokens,
+        tpmLimit: request.tpmLimit,
+      }),
   };
 }

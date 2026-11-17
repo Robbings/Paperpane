@@ -21,10 +21,19 @@ export interface TranslationAttempt {
   id: string; sentenceIds: string[]; raw: string; startedAt: string; configRevision: string;
   state: 'running' | 'complete' | 'partial' | 'failed'; error?: string;
 }
+export interface TranslationStageTimings {
+  slotWaitMs?: number; headersMs?: number; firstEventMs?: number; firstReasoningMs?: number;
+  firstContentMs?: number; totalMs?: number; saveMs?: number; saveCount?: number;
+}
+export interface TranslationTokenUsage {
+  inputTokens?: number; outputTokens?: number; reasoningTokens?: number; cachedTokens?: number;
+}
 /** Only allowlisted, redacted diagnostics. Never store headers, credentials or request bodies here. */
 export interface TranslationDiagnostics {
   status?: number; code?: string; type?: string; requestId?: string; responseId?: string;
   message?: string; retryAfterMs?: number; category?: string;
+  thinkingApplied?: string; thinkingFallback?: boolean;
+  timings?: TranslationStageTimings; usage?: TranslationTokenUsage;
 }
 export interface TranslationScope { kind: 'document' | 'page' | 'selection'; page?: number; ids?: string[] }
 export interface TranslationRun extends DocumentRef {

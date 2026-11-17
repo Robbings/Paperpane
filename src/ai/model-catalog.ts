@@ -111,12 +111,19 @@ export function parseCatalog(data: unknown): Catalog {
         .find((o: any) => o?.type === "effort")
         ?.values?.filter((v: unknown) => typeof v === "string");
       const budget = options.find((o: any) => o?.type === "budget_tokens");
-      const reasoning: ReasoningCapability =
+      const hasToggle = options.some((o: any) => o?.type === "toggle");
+      const effortValues =
         Array.isArray(effort) &&
         effort.length &&
         effort.length <= 16 &&
         effort.every((x: unknown) => typeof x === "string" && x.length < 40)
-          ? { kind: "effort", values: effort }
+          ? hasToggle && !effort.includes("off") && !effort.includes("none")
+            ? ["off", ...effort]
+            : effort
+          : undefined;
+      const reasoning: ReasoningCapability =
+        effortValues
+          ? { kind: "effort", values: effortValues }
           : limit(budget?.max) &&
               Number.isFinite(budget?.min ?? 0) &&
               Math.max(0, budget.min ?? 0) <= budget.max
@@ -128,7 +135,7 @@ export function parseCatalog(data: unknown): Catalog {
                   ...new Set([Math.max(0, budget.min ?? 0), budget.max]),
                 ],
               }
-            : options.some((o: any) => o?.type === "toggle")
+            : hasToggle
               ? { kind: "toggle" }
               : m.reasoning === false
                 ? { kind: "none" }

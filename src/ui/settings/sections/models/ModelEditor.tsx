@@ -212,9 +212,14 @@ export function ModelEditor({
             value={value.defaultReasoning ?? ""}
             options={[
               { value: "", label: "跟随模型" },
-              ...reasoningValues(value).map((v) => ({
+              ...reasoningValues(value).map((v, _, list) => ({
                 value: v,
-                label: v === "on" ? "开启" : v === "off" ? "关闭" : v,
+                label:
+                  v === "on"
+                    ? "开启"
+                    : v === "off" || (v === "none" && !list.includes("off"))
+                      ? "关闭"
+                      : v,
               })),
             ]}
             onChange={(v) => edit({ defaultReasoning: v || undefined })}
