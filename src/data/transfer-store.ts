@@ -175,7 +175,7 @@ export class TransferStore extends PaperDatabase {
         drop('documents',doc);
         for(const a of rows.annotations)if(a.anchor?.documentId===doc.id)drop('annotations',a);
         for(const l of rows.annotationLayouts)if(l.document?.documentId===doc.id)drop('annotationLayouts',l);
-        const owned=new RegExp(`^(notes:v1|ai-v1|translation|formula-plan:v1|auto-translate-import):${doc.id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}:`);
+        const owned=new RegExp(`^(notes:v1|ai-v1|translation|translation-wal|formula-plan:v1|auto-translate-import):${doc.id.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}:`);
         for(const m of rows.meta)if(owned.test(String(m.key))||String(m.key).startsWith(`element-copy:v1:${doc.fileVersion}:`))drop('meta',m);
       }
       // Saved versions of anything deleted go with it.

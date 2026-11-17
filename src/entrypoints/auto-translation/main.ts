@@ -1,8 +1,7 @@
 import { browser } from 'wxt/browser';
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { DocumentRef } from '@/contracts/document';
-import { ImportTranslationJobs } from '@/translation/import-jobs';
+import { ImportTranslationJobs, type TranslationBackgroundJob } from '@/translation/import-jobs';
 import { pdfjsResources } from '@/document/pdfjs-resources';
 import { extractPaper } from '@/translation/extract';
 import { TranslationSession } from '@/translation/session';
@@ -25,16 +24,23 @@ changes.onmessage = async () => {
     await db.close();
   }
 };
-async function translate(ref: DocumentRef, db: ImportTranslationJobs, retry=false) {
+async function translate(job: TranslationBackgroundJob, db: ImportTranslationJobs) {
+  const ref = { documentId: job.documentId, fileVersion: job.fileVersion };
+  const isManualContinuation = Boolean(job.retry || job.background);
   const preferences = new PreferenceStore();
   const saved = await preferences.read().finally(() => preferences.close());
-  if ((!retry && saved.autoTranslate !== 'on-add') || !translationCostAccepted()) return;
+  if ((!isManualContinuation && saved.autoTranslate !== 'on-add') || !translationCostAccepted()) return;
   const session = new TranslationSession(
     ref,
     async (signal, progress) => {
       const bytes = new Uint8Array(await (await db.readFile(ref)).arrayBuffer());
       signal.throwIfAborted();
-      const task = getDocument({ ...pdfjsResources(), data: bytes, password: passwords.get(ref.documentId), enableXfa: false });
+      const task = getDocument({
+        ...pdfjsResources(),
+        data: bytes,
+        password: passwords.get(ref.documentId),
+        enableXfa: false,
+      });
       const abort = () => {
         void task.destroy().catch(() => {});
       };
@@ -48,16 +54,29 @@ async function translate(ref: DocumentRef, db: ImportTranslationJobs, retry=fals
     },
     () => {},
   );
+  if (job.engineOverride) session.engineOverride = job.engineOverride;
   active = session;
   try {
     await session.load();
     const fresh = new PreferenceStore();
     const current = await fresh.read().finally(() => fresh.close());
-    if (!retry && current.autoTranslate !== 'on-add') return;
-    const language=isTranslationLanguage(current.translationLanguage)?current.translationLanguage:'zh-CN';
-    if (retry) await session.start(language,undefined,true); else await session.startAutomatic(language);
+    if (!isManualContinuation && current.autoTranslate !== 'on-add') return;
+    const language =
+      job.language && isTranslationLanguage(job.language)
+        ? job.language
+        : isTranslationLanguage(current.translationLanguage)
+          ? current.translationLanguage
+          : 'zh-CN';
+    if (isManualContinuation) {
+      await session.start(language, job.page, true, job.onlyIds);
+    } else {
+      await session.startAutomatic(language);
+    }
     if (session.error || session.run?.phase === 'failed') {
-      return {message:session.error || session.run?.error || '翻译失败。',engine:session.failure?.engine ?? session.run?.profile.engine?.key};
+      return {
+        message: session.error || session.run?.error || '翻译失败。',
+        engine: session.failure?.engine ?? session.run?.profile.engine?.key,
+      };
     }
   } finally {
     await session.dispose();
@@ -74,14 +93,17 @@ async function drain() {
   try {
     do {
       again = false;
-      for (const {documentId,fileVersion,retry} of await db.pending()) {
-        const ref={documentId,fileVersion};
+      for (const job of await db.pending()) {
+        const ref = { documentId: job.documentId, fileVersion: job.fileVersion };
         let failure;
-        try { failure=await translate(ref,db,retry); }
-        catch(e){failure={message:e instanceof Error ? e.message : '自动翻译失败。'};}
-        passwords.delete(documentId);
+        try {
+          failure = await translate(job, db);
+        } catch (e) {
+          failure = { message: e instanceof Error ? e.message : '自动翻译失败。' };
+        }
+        passwords.delete(job.documentId);
         await db.remove(ref);
-        if(failure) updates.postMessage({type:'error',...ref,...failure});
+        if (failure) updates.postMessage({ type: 'error', ...ref, ...failure });
       }
     } while (again);
   } finally {
