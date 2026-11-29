@@ -88,6 +88,9 @@ export function runtimeProblems(runtime: RuntimeConfig): { path: string; message
       const value = runtime.translation[key], [min, max] = LLM_TRANSLATION_LIMITS[key];
       if (!Number.isInteger(value) || value < min || value > max) problems.push({ path: `runtime.translation.${key}`, message: `请填 ${min} 到 ${max} 之间的整数。` });
     }
+    if (runtime.translation.rateMode !== undefined && !['auto', 'manual'].includes(runtime.translation.rateMode)) {
+      problems.push({ path: 'runtime.translation.rateMode', message: '请求速率设置无效。' });
+    }
     if (runtime.translation.thinking !== undefined && !['off', 'follow'].includes(runtime.translation.thinking)) {
       problems.push({ path: 'runtime.translation.thinking', message: '思考模式设置无效。' });
     }

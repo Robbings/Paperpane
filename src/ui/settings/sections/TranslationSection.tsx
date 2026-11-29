@@ -257,9 +257,23 @@ export function TranslationSection({ draft, onChange, page, note, problems, pref
         <SettingRow label="每批字符上限" hint="短上下文或低输出上限的模型会自动缩小单批长度">
           <Stepper label="每批字符上限" value={llm.batchCharacters} min={LLM_TRANSLATION_LIMITS.batchCharacters[0]} max={LLM_TRANSLATION_LIMITS.batchCharacters[1]} step={500} onChange={(batchCharacters) => setLlm({ batchCharacters })} />
         </SettingRow>
-        <SettingRow label="每分钟请求上限" hint="上限保护；遇 429 限流会自动降速退避，恢复后缓慢回升">
-          <Stepper label="每分钟请求上限" value={llm.requestsPerMinute} min={LLM_TRANSLATION_LIMITS.requestsPerMinute[0]} max={LLM_TRANSLATION_LIMITS.requestsPerMinute[1]} onChange={(requestsPerMinute) => setLlm({ requestsPerMinute })} />
+        <SettingRow label="请求速率" hint="遇到限流会自动降速">
+          <Segmented
+            label="请求速率"
+            size="sm"
+            options={[
+              { value: 'auto', label: '按供应商自动' },
+              { value: 'manual', label: '手动上限' },
+            ]}
+            value={llm.rateMode}
+            onChange={(rateMode) => setLlm({ rateMode })}
+          />
         </SettingRow>
+        {llm.rateMode === 'manual' && (
+          <SettingRow label="每分钟请求上限" error={problems.get('runtime.translation.requestsPerMinute')}>
+            <Stepper label="每分钟请求上限" value={llm.requestsPerMinute} min={LLM_TRANSLATION_LIMITS.requestsPerMinute[0]} max={LLM_TRANSLATION_LIMITS.requestsPerMinute[1]} onChange={(requestsPerMinute) => setLlm({ requestsPerMinute })} />
+          </SettingRow>
+        )}
         <SettingRow label="保护行内公式与链接" hint="可靠识别的公式、LaTeX 与链接用占位符保护后原样恢复">
           <Switch label="保护行内公式与链接" hideLabel checked={llm.protectFormulas} onChange={(protectFormulas) => setLlm({ protectFormulas })} />
         </SettingRow>

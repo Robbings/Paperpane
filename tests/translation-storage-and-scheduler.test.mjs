@@ -53,7 +53,7 @@ const { outputFiles } = await build({
         b.onLoad({ filter: /\/task-engine\.ts$/ }, () => ({
           contents: `
             export function carryOutputs(run) { return structuredClone(run.outputs); }
-            export function buildBatchContext() { return ''; }
+            export function createBatchContext() { return () => globalThis.__cacheContext ?? ''; }
             export function packBatches(sentences) { return globalThis.__packFn ? globalThis.__packFn(sentences) : [sentences]; }
             export function prepareTranslation(_resolved, language, sourceLanguage) {
               return {
@@ -75,6 +75,7 @@ const { outputFiles } = await build({
                 minInterval: 1,
                 initialInterval: 1,
                 maxContextCharacters: 4000,
+                cacheProfile: globalThis.__cacheProfile,
                 engine: {
                   id: 'llm',
                   async translate(input, onOutput) {
@@ -222,6 +223,64 @@ test('malformed batches reach single-sentence retries and only failed sentences 
     assert.equal(session.run.phase, 'completed');
   } finally {
     await session.dispose();
+    await store.close();
+  }
+});
+
+test('validated LLM batches can be reused across documents but a new context or explicit retranslation uses the model', async () => {
+  const store = new TranslationStore();
+  const sessions = [];
+  let calls = 0;
+  globalThis.__cacheProfile = 'test-model-cache-config';
+  globalThis.__cacheContext = 'Shared terminology.';
+  globalThis.__translateImpl = async ({ sentences }, onOutput) => {
+    calls++;
+    await onOutput({
+      raw: '',
+      sentences: sentences.map(({ id }) => ({ id, text: '译文批次 ' + calls, complete: true })),
+    });
+  };
+  const open = async (id) => {
+    const ref = { documentId: id, fileVersion: 'v1' };
+    await seedDocument(store, ref);
+    const paper = makePaper(ref, 2);
+    paper.sentences.forEach(s => { s.id = id + '-' + s.id; });
+    const session = new TranslationSession(ref, async () => paper, () => {});
+    sessions.push(session);
+    await session.load();
+    await session.start('zh-CN');
+    assert.equal(session.run.phase, 'completed');
+    return session;
+  };
+  try {
+    await open('cache-first');
+    const copy = await open('cache-copy');
+    assert.equal(calls, 1, 'the other document did not use the model');
+    assert.equal(copy.output('cache-copy-s1').text, '译文批次 1');
+    assert.equal((await store.latest(copy.ref)).outputs['cache-copy-s0'].state, 'done');
+
+    globalThis.__cacheContext = 'Different terminology.';
+    await open('cache-different-context');
+    assert.equal(calls, 2);
+
+    globalThis.__cacheContext = 'Shared terminology.';
+    await copy.start('zh-CN', undefined, false, undefined, true);
+    assert.equal(calls, 3);
+    assert.equal(copy.output('cache-copy-s0').text, '译文批次 3');
+    const refreshed = await open('cache-third');
+    assert.equal(calls, 3);
+    assert.equal(refreshed.output('cache-third-s0').text, '译文批次 3');
+
+    globalThis.__cacheProfile = 'alternate-model';
+    await open('cache-different-model');
+    assert.equal(calls, 4);
+    await store.clearCache();
+    await open('cache-cleared');
+    assert.equal(calls, 5);
+  } finally {
+    delete globalThis.__cacheProfile;
+    delete globalThis.__cacheContext;
+    await Promise.all(sessions.map(s => s.dispose()));
     await store.close();
   }
 });
@@ -436,6 +495,16 @@ test('adaptive scheduler respects Retry-After on 429, halves concurrency, ramps 
   assert.equal(dsPolicy.concurrency, 4);
   assert.equal(dsPolicy.initialInterval, 2000);
   assert.equal(dsPolicy.minInterval, 1000);
+  const savedRate = (requestsPerMinute, rateMode) => resolveProviderSchedule(baseConn('deepseek', 'deepseek-v4-flash', {
+    timeoutSec: 60,
+    concurrency: 3,
+    maxOutputTokens: null,
+    translation: { batchSentences: 24, batchCharacters: 6000, requestsPerMinute, rateMode, protectFormulas: false },
+  }));
+  assert.equal(savedRate(30).minInterval, 1000, 'a previous default saved alongside a toggle stays automatic');
+  assert.equal(savedRate(30, 'manual').minInterval, 2000, 'explicit 30 RPM is honored');
+  assert.equal(savedRate(12).minInterval, 5000, 'legacy non-default caps are preserved');
+  assert.equal(savedRate(12, 'auto').minInterval, 1000, 'automatic mode ignores the remembered manual value');
 
   const groqPolicy = resolveProviderSchedule(baseConn('groq', 'qwen/qwen3.8-27b'));
   assert.equal(groqPolicy.initialConcurrency, 1);

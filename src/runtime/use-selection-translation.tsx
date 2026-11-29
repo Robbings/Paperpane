@@ -51,7 +51,8 @@ export function useSelectionTranslation(owner: ReaderController | undefined, pre
       if(!alive||current.current!==next)return;
       // Reuse an exact selection's saved result. A cancelled partial task resumes its own UUID.
       const compatible=session.run && savedEngineKey(session.run.profile)===engine && session.run.profile.language===targetLanguage&&(session.run.profile.sourceLanguage??'auto')===sourceLanguage;
-      if(compatible)await session.resume(targetLanguage);else await session.start(targetLanguage,undefined,false,undefined,true);
+      if(compatible)await session.resume(targetLanguage);
+      else await session.start(targetLanguage,undefined,false,undefined,true,{bypassContentCache:false});
     })().catch(()=>{if(alive)owner.report('无法打开选区翻译，请重试。');});};
     return()=>{alive=false;++generation.current;owner.translateSelection=undefined;const old=current.current;current.current=undefined;setCard(undefined);if(old)void owner.releaseTranslation(old.session);};
   },[owner,document?.documentId,document?.fileVersion]);

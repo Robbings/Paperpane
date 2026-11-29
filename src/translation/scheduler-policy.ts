@@ -27,12 +27,7 @@ export function resolveProviderSchedule(connection: Connection): ProviderSchedul
   const runtime = connection.view.runtime;
   const userConcurrency = Math.max(1, Math.min(12, Math.floor(runtime.concurrency) || 3));
   const settings = llmTranslationSettings(runtime);
-  const explicitRpm =
-    typeof runtime.translation?.requestsPerMinute === 'number' &&
-    Number.isInteger(runtime.translation.requestsPerMinute) &&
-    runtime.translation.requestsPerMinute >= 1
-      ? settings.requestsPerMinute
-      : undefined;
+  const explicitRpm = settings.rateMode === 'manual' ? settings.requestsPerMinute : undefined;
 
   const brand = inferProviderBrand(connection.endpoint.presetId, connection.endpoint.baseUrl);
   const modelId = connection.model.modelId.trim().toLowerCase();

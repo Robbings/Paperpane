@@ -174,6 +174,7 @@ export interface RuntimeConfig {
     batchSentences: number;
     batchCharacters: number;
     requestsPerMinute: number;
+    rateMode?: 'auto' | 'manual';
     /** Default 'off': disable or minimize thinking for translation without changing discussion defaults. */
     thinking?: 'off' | 'follow';
     /** Default true: protect reliably identified inline formulas, LaTeX and URLs with placeholders. */

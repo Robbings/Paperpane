@@ -42,6 +42,8 @@ export interface TranslationRun extends DocumentRef {
   selection?: { key: string; text: string; anchor: DocumentAnchor; sourceLanguage: string };
   /** Stable for this user task, including pause/resume/retry. Legacy runs use id. */
   sessionId?: string; scope?: TranslationScope;
+  /** Explicit retranslation keeps using fresh model results after pausing or switching papers. */
+  bypassContentCache?: boolean;
   id: string; revision: string; extractionVersion: string; createdAt: string; updatedAt: string;
   profile: { engine?: TranslationEngineRef; modelId: string; modelName: string; endpointId: string; endpointUrl: string; protocol: string; configRevision: string; language: string; sourceLanguage?: string; promptVersion: string };
   phase: 'idle' | 'running' | 'pausing' | 'paused' | 'interrupted' | 'failed' | 'completed';

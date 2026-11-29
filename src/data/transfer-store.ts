@@ -1,4 +1,5 @@
 import { PaperDatabase } from './database';
+import { TRANSLATION_BATCH_CACHE_PREFIX } from './translation-store';
 import { imageReferences } from '@/transfer/assets';
 import { recordPayload as payload } from '@/transfer/records';
 import { stable, sameContent, mergeEntities, contentAt, replaceContent, type MergeVersion } from '@/sync/merge';
@@ -160,7 +161,7 @@ export class TransferStore extends PaperDatabase {
    */
   async purge(target:{papers?:readonly string[];folders?:readonly string[]}):Promise<number>{
     const db=await this.open();
-    const tx=db.transaction([...TRANSFER_STORES,'assets'],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
+    const tx=db.transaction([...TRANSFER_STORES,'assets','cache'],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
     try{
       const rows=Object.fromEntries(await Promise.all(TRANSFER_STORES.map(async name=>[name,await request(tx.objectStore(name).getAll())] as const))) as Record<typeof TRANSFER_STORES[number],any[]>;
       const doomed:Record<string,any[]>={};
@@ -187,6 +188,12 @@ export class TransferStore extends PaperDatabase {
       const keys=Object.keys(flatten(canonical({format:'paperpane-backup',version:3,id:'purge',createdAt:'',complete:false,databases:[{name:db.name,version:db.version,stores:doomed}],assets:[],preferences:{}} as TransferSnapshot)));
       const remaining=rows.meta.filter(m=>!doomed.meta?.includes(m));
       const stillUsed=imageReferences(remaining);
+      if(doomed.documents?.length){
+        const deletedIds=new Set(doomed.documents.map(doc=>doc.id));
+        const cache=tx.objectStore('cache'), prefix=TRANSLATION_BATCH_CACHE_PREFIX;
+        const cached=await request(cache.getAll(IDBKeyRange.bound(prefix,prefix+'\uffff')));
+        for(const row of cached)if(deletedIds.has(row.documentId))cache.delete(row.key);
+      }
       for(const [store,list] of Object.entries(doomed))for(const r of list)tx.objectStore(store).delete(store==='meta'?r.key:r.id);
       for(const doc of doomed.documents??[])if(doc.file?.assetId)tx.objectStore('assets').delete(doc.file.assetId);
       for(const hash of imageReferences(doomed.meta??[]))if(!stillUsed.has(hash))tx.objectStore('assets').delete('note-image:'+hash);

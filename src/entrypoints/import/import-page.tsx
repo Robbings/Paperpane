@@ -75,7 +75,7 @@ export function ImportPage() {
         <Button onClick={() => void download(doc)}>下载已保存的 PDF</Button>
       </li>)}</ul>
       <Button onClick={() => void owner.refresh()}>刷新列表</Button>{' '}
-      <Button onClick={() => void owner.clearCache().then((result) => { if (result.ok) setNotice('渲染缓存已清理；论文原文件和记录保留。'); else report(result); })}>清理渲染缓存</Button>
+      <Button onClick={() => void owner.clearCache().then((result) => { if (result.ok) setNotice('本机缓存已清理。'); else report(result); })}>清理本机缓存</Button>
       <p>当前仅保存在本机，WebDAV 与完整备份功能尚未接入。卸载扩展或删除浏览器配置会移除本机数据。</p>
     </section>
   </ScaffoldPage>;

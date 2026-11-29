@@ -8,6 +8,17 @@ const request = <T>(r: IDBRequest<T>) =>
     r.onerror = () => no(r.error);
   });
 
+export const TRANSLATION_BATCH_CACHE_PREFIX = 'llm-translation:v1:';
+const CACHE_BATCHES_PER_BUCKET = 8;
+const MAX_CACHED_BATCH_CHARACTERS = 32_000;
+
+type CachedSentence = Pick<SentenceTranslation, 'text' | 'inferredMath'>;
+interface CachedBatch extends DocumentRef {
+  key: string;
+  savedAt: number;
+  outputs: CachedSentence[];
+}
+
 interface TranslationWalRecord {
   baseRevision: string;
   updatedAt: string;
@@ -60,6 +71,34 @@ export class TranslationStore extends PaperDatabase {
     await this.transact(true, async (tx) => {
       tx.objectStore('meta').put({ key: `${this.key(paper)}:source:${paper.version}`, value: paper });
     });
+  }
+
+  async readCachedBatches(hashes: readonly string[]): Promise<(CachedSentence[] | undefined)[]> {
+    return this.transact(false, async (tx) => {
+      const cache = tx.objectStore('cache');
+      const rows: (CachedBatch | undefined)[] = await Promise.all(
+        hashes.map((hash) => request(cache.get(TRANSLATION_BATCH_CACHE_PREFIX + hash))),
+      );
+      return rows.map((row) => row?.outputs);
+    }, { stores: ['cache'] });
+  }
+
+  async saveCachedBatch(ref: DocumentRef, hash: string, outputs: CachedSentence[]) {
+    if (!outputs.length || outputs.reduce((length, out) => length + out.text.length, 0) > MAX_CACHED_BATCH_CHARACTERS) return;
+    await this.transact(true, async (tx) => {
+      const doc = await request(tx.objectStore('documents').get(ref.documentId)) as StoredDocument | undefined;
+      if (!doc || doc.deletedAt || doc.fileVersion !== ref.fileVersion) return;
+      const cache = tx.objectStore('cache');
+      const key = TRANSLATION_BATCH_CACHE_PREFIX + hash;
+      const bucket = TRANSLATION_BATCH_CACHE_PREFIX + hash.slice(0, 2);
+      const rows = await request(cache.getAll(IDBKeyRange.bound(bucket, bucket + '\uffff'))) as CachedBatch[];
+      const others = rows.filter((row) => row.key !== key);
+      others.sort((a, b) => a.savedAt - b.savedAt);
+      for (const row of others.slice(0, Math.max(0, others.length - CACHE_BATCHES_PER_BUCKET + 1))) {
+        cache.delete(row.key);
+      }
+      cache.put({ ...ref, key, savedAt: Date.now(), outputs } satisfies CachedBatch);
+    }, { stores: ['cache', 'documents'], durability: 'relaxed' });
   }
 
   async latest(ref: DocumentRef, selectionKey?: string): Promise<TranslationRun | undefined> {

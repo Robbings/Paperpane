@@ -43,10 +43,12 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
     void session.load().then(()=>{
       if (!live || !session.paper || attemptedOpen.current===session) return;
       attemptedOpen.current=session;
-      if (preferences.autoTranslate==='on-open') return session.startAutomatic(preferences.translationLanguage);
+      if (preferences.autoTranslate==='on-open') return session.startAutomatic(
+        preferences.translationLanguage, owner?.reader.getSnapshot().data.position.pageIndex,
+      );
     });
     return ()=>{live=false;};
-  },[session,phase,document?.documentId,document?.fileVersion,preferencesReady,settingsReady,preferences.autoTranslate,preferences.translationLanguage]);
+  },[owner,session,phase,document?.documentId,document?.fileVersion,preferencesReady,settingsReady,preferences.autoTranslate,preferences.translationLanguage]);
   useEffect(()=>{
     if (preferencesReady && preferences.autoTranslate!=='on-open') void session?.pauseAutomatic();
   },[session,preferencesReady,preferences.autoTranslate]);
@@ -138,7 +140,7 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
     if (!session) return;
     if (!settingsReady) { owner?.report('翻译设置尚未就绪，请稍后再试。'); return; }
     session.engineOverride=key;
-    void session.start(language,page,retry,ids,replace);
+    void session.start(language,page,retry,ids,replace,{priorityPage:owner?.reader.getSnapshot().data.position.pageIndex});
   };
   const activeSentence=sentences.find(s=>s.id===active);
   const viewport=owner?.reader.translationViewport();

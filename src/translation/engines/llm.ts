@@ -7,6 +7,11 @@ import { TranslationError } from '../errors';
 
 export const PROMPT_VERSION = 'sentence-markdown-math-4';
 
+export function customTranslationPrompt(connection: Connection) {
+  const active = connection.view.features.find((f) => f.feature === 'translate')?.activeProfileId;
+  return connection.view.prompts.find((p) => p.feature === 'translate' && p.id === active)?.text ?? '';
+}
+
 export function llmInstructions(language: string, custom = '', hasPlaceholders = false) {
   const placeholderRule = hasPlaceholders
     ? '\nKeep every placeholder token such as {v0}, {v1} exact, unchanged, and once in its natural grammatical position. Never translate, split, rename or omit a placeholder.'
@@ -86,18 +91,13 @@ export function createLlmEngine(connection: Connection, options: LlmEngineOption
   const maxContext = options.maxContextCharacters ?? 8000;
   const maxSentenceCharacters = options.maxSentenceCharacters ?? Infinity;
   const protectFormulas = options.protectFormulas !== false;
+  const custom = customTranslationPrompt(connection);
   const unmaskedRetry = new Set<string>();
   const smallerSentenceLimits = new Map<string, number>();
 
   return {
     id: 'llm',
     async translate(input, onOutput) {
-      const custom =
-        connection.view.prompts.find(
-          (p) =>
-            p.feature === 'translate' &&
-            p.id === connection.view.features.find((f) => f.feature === 'translate')?.activeProfileId,
-        )?.text ?? '';
       const sourceLangHint =
         input.sourceLanguage && input.sourceLanguage !== 'auto'
           ? `\nSource language: ${input.sourceLanguage}.`

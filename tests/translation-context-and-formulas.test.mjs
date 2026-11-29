@@ -8,7 +8,7 @@ import { createIncrementalDecoder, decodeTranslations } from '../src/translation
 const { outputFiles } = await build({
   stdin: {
     contents: `
-      export { prepareTranslation, packBatches, buildBatchContext } from './src/translation/task-engine';
+      export { prepareTranslation, packBatches, createBatchContext } from './src/translation/task-engine';
       export { createLlmEngine } from './src/translation/engines/llm';
       export { TranslationError } from './src/translation/errors';
       export { normalizeTranslationMarkdown } from './src/translation/markdown';
@@ -40,7 +40,7 @@ const { outputFiles } = await build({
     },
   ],
 });
-const { prepareTranslation, packBatches, buildBatchContext, createLlmEngine, TranslationError } = await import(
+const { prepareTranslation, packBatches, createBatchContext, createLlmEngine, TranslationError } = await import(
   'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
 );
 
@@ -141,6 +141,16 @@ test('short context windows and small maxOutputTokens automatically scale down b
   assert.equal(packedFull.length, 1);
 });
 
+test('the open page gets a small first batch, then all remaining sentences exactly once', () => {
+  const opening = Array.from({ length: 5 }, (_, i) => sentence('first-' + i, 'First page.', 'p1', 'text', 0));
+  const current = Array.from({ length: 6 }, (_, i) => sentence('current-' + i, 'Current page.', 'p2', 'text', 2));
+  const last = sentence('last', 'Last page.', 'p3', 'text', 3);
+  const selected = [...opening, ...current, last];
+  const limits = { characters: 3000, sentences: 24, overhead: 0 };
+  assert.deepEqual(packBatches(selected, limits, 2), [current.slice(0, 3), current.slice(3), opening, [last]]);
+  assert.deepEqual(packBatches(selected, limits, 9), packBatches(selected, limits));
+});
+
 test('only exceptionally long sentences are fragmented, with formulas, links, and sentence identity retained', async () => {
   const task = prepareTranslation(makeResolved({ contextWindow: 2048, maxOutputTokens: 512 }), 'zh-CN');
   const ordinary = 'Ordinary technical wording with an example and supporting data, '.repeat(12) + 'as shown.';
@@ -200,7 +210,7 @@ test('a standalone provider length rejection refines the budget, but malformed o
   assert.equal(requests.slice(2).join(''), source);
 });
 
-test('buildBatchContext includes title, section heading and split-paragraph neighbors without duplicating batch sentences', () => {
+test('createBatchContext includes title, section heading and split-paragraph neighbors without duplicating batch sentences', () => {
   const paper = {
     documentId: 'doc-1',
     fileVersion: 'v1',
@@ -217,13 +227,13 @@ test('buildBatchContext includes title, section heading and split-paragraph neig
       sentence('s5', 'Trailing sentence after batch.', 'p2', 'text', 1),
     ],
   };
-  const ctx = buildBatchContext(paper, [paper.sentences[4], paper.sentences[5]], 4000);
+  const ctx = createBatchContext(paper, 4000)([paper.sentences[4], paper.sentences[5]]);
   assert.match(ctx, /\[Title\] Attention Is All You Need/);
   assert.match(ctx, /\[Section\] 3\.1 Scaled Dot-Product Attention/);
   assert.match(ctx, /First sentence of paragraph\./);
   assert.match(ctx, /Trailing sentence after batch\./);
   assert.doesNotMatch(ctx, /Second sentence in batch\./, 'must not duplicate sentences already inside the batch');
-  assert.equal(buildBatchContext(paper, [paper.sentences[4]], 0), '');
+  assert.equal(createBatchContext(paper, 0)([paper.sentences[4]]), '');
 });
 
 test('inline formula, LaTeX, URL and DOI protection preserves math & prose, escapes Markdown underscores, and rejects lost placeholders', () => {

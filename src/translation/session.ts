@@ -11,7 +11,7 @@ import { TranslationStore } from '@/data/translation-store';
 import { ModelSettingsStore } from '@/data/model-settings';
 import { ImportTranslationJobs, type TranslationBackgroundJob } from './import-jobs';
 import { EXTRACTION_VERSION } from './extract';
-import { prepareTranslation, packBatches, carryOutputs, buildBatchContext } from './task-engine';
+import { prepareTranslation, packBatches, carryOutputs, createBatchContext } from './task-engine';
 import { llmTranslationSettings } from './settings';
 import { savedEngineKey } from './resolve';
 import type { TranslationEngine } from './engine';
@@ -23,6 +23,12 @@ export { decodeTranslations } from './output';
 
 const UI_COALESCE_MS = 40;
 const DELTA_COALESCE_MS = 180;
+
+interface StartOptions {
+  automatic?: boolean;
+  priorityPage?: number;
+  bypassContentCache?: boolean;
+}
 
 export class TranslationSession {
   engineOverride?: string;
@@ -262,8 +268,8 @@ export class TranslationSession {
     return this.start(language, undefined, true, this.run?.requested);
   }
 
-  startAutomatic(language: string) {
-    return this.start(language, undefined, true, undefined, false, true);
+  startAutomatic(language: string, priorityPage?: number) {
+    return this.start(language, undefined, true, undefined, false, { automatic: true, priorityPage });
   }
 
   private async refreshSavedRun() {
@@ -318,7 +324,7 @@ export class TranslationSession {
     retry = false,
     onlyIds?: string[],
     replace = false,
-    automatic = false,
+    options: StartOptions = {},
   ): Promise<void> {
     if (this.active) return this.active;
     if (this.loading || !this.paper || this.disposed || this.leaving) return Promise.resolve();
@@ -326,13 +332,16 @@ export class TranslationSession {
     this.userPaused = false;
     this.pendingHandoff = undefined;
     const before = this.run?.revision;
-    this.lastRetry = () => this.start(language, page, true, onlyIds, replace && this.run?.revision === before);
-    this.autoTask = automatic;
+    const requestOptions = { ...options, bypassContentCache: options.bypassContentCache ?? replace };
+    this.lastRetry = () => this.start(
+      language, page, true, onlyIds, replace && this.run?.revision === before, requestOptions,
+    );
+    this.autoTask = !!options.automatic;
     this.taskAbort = new AbortController();
     const signal = AbortSignal.any([this.abort.signal, this.taskAbort.signal]);
     this.pauseRequested = false;
     this.requestScope = { page, ids: onlyIds };
-    this.active = this.execute(language, page, retry, signal, onlyIds, replace, automatic)
+    this.active = this.execute(language, page, retry, signal, onlyIds, replace, requestOptions)
       .catch((e) => {
         // Cancellation persistence belongs inside the lock, never on an old loaded snapshot.
         if (signal.aborted && !this.saveFailed) return;
@@ -366,19 +375,19 @@ export class TranslationSession {
     signal: AbortSignal,
     onlyIds?: string[],
     replace = false,
-    automatic = false,
+    options: StartOptions = {},
   ) {
     if (!navigator.locks) throw new Error('当前浏览器不支持任务互斥锁，请使用新版 Chrome 或 Edge。');
 
     const runWithLock = async (lock: unknown): Promise<'acquired' | 'busy'> => {
       if (!lock) return 'busy';
-      await this.executeLocked(language, page, retry, signal, onlyIds, replace, automatic);
+      await this.executeLocked(language, page, retry, signal, onlyIds, replace, options);
       return 'acquired';
     };
 
     let outcome = await navigator.locks.request(this.lockName, { ifAvailable: true }, runWithLock);
     if (outcome === 'busy') {
-      if (automatic) return;
+      if (options.automatic) return;
       if (!this.selection) {
         const latest = await this.db.latest(this.ref);
         // If background/another context is already translating the compatible run and the user didn't ask to replace, subscribe to it.
@@ -417,7 +426,7 @@ export class TranslationSession {
     signal: AbortSignal,
     onlyIds?: string[],
     replace = false,
-    automatic = false,
+    options: StartOptions = {},
   ) {
     try {
       signal.throwIfAborted();
@@ -432,7 +441,7 @@ export class TranslationSession {
           (!onlyIds || onlyIds.includes(s.id)) &&
           (page === undefined || s.anchor.pages.some((p) => p.pageIndex === page)),
       );
-      if (automatic) {
+      if (options.automatic) {
         if (!candidates.length) return;
         if (
           latest?.extractionVersion === this.paper!.version &&
@@ -495,6 +504,7 @@ export class TranslationSession {
         same &&
         candidates.every((s) => latest.requested.includes(s.id))
       );
+      const bypassContentCache = options.bypassContentCache || (retry && compatible && latest.bypassContentCache);
       const now = new Date().toISOString();
       this.run = continuing
         ? latest!
@@ -521,6 +531,7 @@ export class TranslationSession {
             outputs: compatible ? carryOutputs(latest, !!same) : {},
             attempts: [],
           };
+      if (bypassContentCache) this.run.bypassContentCache = true;
       // No await between adopting the snapshot and its matching expected revision.
       this.persistedRevision = continuing ? latest!.revision : undefined;
       this.taskRun = this.run;
@@ -546,15 +557,52 @@ export class TranslationSession {
           text: this.run.outputs[s.id]?.text ?? '',
           state: 'pending',
         };
+      const batches = packBatches(selected, task, page === undefined ? options.priorityPage : undefined);
+      const batchContext = createBatchContext(this.paper!, task.maxContextCharacters ?? 8000);
+      const requests = new Map<TranslationSentence[], { context: string; hash: string }>();
+      let pending = batches;
+      if (task.cacheProfile) {
+        const keys = await Promise.all(batches.map(async (batch) => {
+          const context = batchContext(batch);
+          const inputs = JSON.stringify([
+            task.cacheProfile, EXTRACTION_VERSION, language, this.selection?.sourceLanguage ?? 'auto', context,
+            batch.map((s) => [s.source, s.warnings]),
+          ]);
+          const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(inputs));
+          const hash = [...new Uint8Array(bytes)].map((value) => value.toString(16).padStart(2, '0')).join('');
+          requests.set(batch, { context, hash });
+          return hash;
+        }));
+        signal.throwIfAborted();
+        if (!bypassContentCache) {
+          const hits = await this.db.readCachedBatches(keys).catch(() => []);
+          signal.throwIfAborted();
+          pending = batches.filter((batch, index) => {
+            const output = hits[index];
+            if (!Array.isArray(output) || output.length !== batch.length ||
+                output.some((item) => typeof item?.text !== 'string' || !item.text.trim())) {
+              return true;
+            }
+            const engine = savedEngineKey(this.run!.profile);
+            batch.forEach((sentence, i) => {
+              const { text, inferredMath } = output[i]!;
+              this.run!.outputs[sentence.id] = {
+                text, inferredMath, engine, state: 'done', format: 'markdown-math-v1',
+              };
+            });
+            return false;
+          });
+        }
+      }
       await this.save(false, true);
       signal.throwIfAborted();
-      const batches = packBatches(selected, task);
+      this.flushUpdate();
       const minInterval = task.minInterval ?? Math.ceil(60_000 / task.rpm);
       const initialInterval = task.initialInterval ?? minInterval;
       const remainingSentences = (batch: TranslationSentence[]) =>
         batch.filter((s) => !sentenceFinished(this.run!.outputs[s.id]));
       let contentExhausted = false;
-      const result = await runTranslationQueue(batches, {
+      const result = await runTranslationQueue(pending, {
         concurrency: task.concurrency,
         initialConcurrency: task.initialConcurrency ?? task.concurrency,
         signal,
@@ -566,6 +614,8 @@ export class TranslationSession {
           this.scheduleUpdate();
           const remaining = remainingSentences(batch);
           if (remaining.length) {
+            const cachedRequest = retryRound === 0 && remaining.length === batch.length
+              ? requests.get(batch) : undefined;
             await this.translateBatch(
               task.engine,
               remaining,
@@ -573,8 +623,9 @@ export class TranslationSession {
               resolved.revision,
               retryRound,
               requestSignal,
-              task.maxContextCharacters ?? 8000,
+              cachedRequest?.context ?? batchContext(remaining),
               pacing.effectiveInterval,
+              cachedRequest?.hash,
             );
           }
         },
@@ -652,8 +703,9 @@ export class TranslationSession {
     configRevision: string,
     retryRound: number,
     signal: AbortSignal,
-    maxContextChars: number,
-    minIntervalMs?: number,
+    context: string,
+    minIntervalMs: number,
+    cacheHash?: string,
   ) {
     const run = this.run!;
     const attempt = {
@@ -677,7 +729,6 @@ export class TranslationSession {
         text: run.outputs[s.id]?.text ?? '',
         state: 'streaming',
       };
-    const context = buildBatchContext(this.paper!, batch, maxContextChars);
     let batchSaveMs = 0,
       batchSaveCount = 0;
     const addSaveStat = (ms: number) => {
@@ -747,6 +798,14 @@ export class TranslationSession {
       a.state = 'complete';
       a.finishedAt = new Date().toISOString();
       await this.save(false, false, addSaveStat);
+      if (cacheHash && !a.diagnostics?.thinkingFallback && !signal.aborted &&
+          batch.every((s) => run.outputs[s.id]?.state === 'done')) {
+        const outputs = batch.map((s) => {
+          const { text, inferredMath } = run.outputs[s.id]!;
+          return { text, inferredMath };
+        });
+        await this.db.saveCachedBatch(this.ref, cacheHash, outputs).catch(() => {});
+      }
     } catch (e) {
       const reason = signal.aborted ? '请求已停止，已收到的译文保留。' : message(e);
       for (const s of batch) {

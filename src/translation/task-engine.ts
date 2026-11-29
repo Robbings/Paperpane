@@ -11,7 +11,7 @@ import {
 } from '@/ai/model-capabilities';
 import type { ResolvedEngine } from './resolve';
 import { savedEngineKey } from './resolve';
-import { createLlmEngine, PROMPT_VERSION } from './engines/llm';
+import { createLlmEngine, customTranslationPrompt, PROMPT_VERSION } from './engines/llm';
 import { createMachineEngine } from './engines/machine';
 import { llmTranslationSettings } from './settings';
 import { resolveProviderSchedule } from './scheduler-policy';
@@ -50,6 +50,7 @@ export function prepareTranslation(
       sentences: provider.maxTexts,
       maxContextCharacters: 0,
       overhead: 20,
+      cacheProfile: undefined,
     };
   }
 
@@ -125,6 +126,16 @@ export function prepareTranslation(
     sentences,
     maxContextCharacters,
     overhead: 0,
+    cacheProfile: JSON.stringify({
+      endpoint: [c.endpoint.id, c.endpoint.baseUrl, c.endpoint.protocol, c.endpoint.presetId],
+      model: c.model.modelId,
+      prompt: [PROMPT_VERSION, customTranslationPrompt(c)],
+      reasoning: plan.body,
+      thinking: settings.thinking,
+      outTokens,
+      maxSentenceCharacters,
+      protectFormulas: settings.protectFormulas,
+    }),
   };
 }
 
@@ -132,60 +143,79 @@ export function prepareTranslation(
  * Builds compact, non-redundant disambiguation context (paper title, current section heading,
  * and surrounding paragraph sentences not already included in `batch`), bounded by `maxChars`.
  */
-export function buildBatchContext(
-  paper: ExtractedPaper,
-  batch: readonly TranslationSentence[],
-  maxChars = 8000,
-): string {
-  if (maxChars <= 0 || !batch.length) return '';
+export function createBatchContext(paper: ExtractedPaper, maxChars = 8000) {
+  if (maxChars <= 0) return () => '';
   const all = paper.sentences;
-  const batchIds = new Set(batch.map((s) => s.id));
-  const paragraphs = new Set(batch.map((s) => s.paragraphId));
-
-  const firstIdx = all.findIndex((s) => s.id === batch[0]!.id);
-  const lastIdx = all.findIndex((s) => s.id === batch.at(-1)!.id);
-
-  const parts: string[] = [];
   const title = all.find((s) => s.kind === 'heading' && s.anchor.pages[0]?.pageIndex === 0);
-  if (title && !batchIds.has(title.id)) parts.push(`[Title] ${title.source}`);
-
-  if (firstIdx > 0) {
-    for (let i = firstIdx - 1; i >= 0; i--) {
-      const candidate = all[i]!;
-      if (candidate.kind === 'heading' && candidate.id !== title?.id && !batchIds.has(candidate.id)) {
-        parts.push(`[Section] ${candidate.source}`);
-        break;
-      }
+  const positions = new Map<string, number>();
+  const paragraphs = new Map<string, number[]>();
+  const previousHeading: number[] = [];
+  let heading = -1;
+  for (const [index, sentence] of all.entries()) {
+    positions.set(sentence.id, index);
+    previousHeading[index] = heading;
+    if (sentence.kind === 'heading' && sentence !== title) heading = index;
+    if (sentence.kind !== 'formula') {
+      const members = paragraphs.get(sentence.paragraphId);
+      if (members) members.push(index);
+      else paragraphs.set(sentence.paragraphId, [index]);
     }
   }
 
-  const neighbors: string[] = [];
-  if (firstIdx > 0) {
-    const prev = all[firstIdx - 1]!;
-    if (!batchIds.has(prev.id) && prev.kind !== 'formula' && !paragraphs.has(prev.paragraphId)) {
-      neighbors.push(prev.source);
+  return (batch: readonly TranslationSentence[]): string => {
+    if (!batch.length) return '';
+    const batchIds = new Set(batch.map((s) => s.id));
+    const paragraphIds = new Set(batch.map((s) => s.paragraphId));
+    const firstIdx = positions.get(batch[0]!.id) ?? -1;
+    const lastIdx = positions.get(batch.at(-1)!.id) ?? -1;
+    const parts: string[] = [];
+    if (title && !batchIds.has(title.id)) parts.push(`[Title] ${title.source}`);
+    for (let idx = previousHeading[firstIdx] ?? -1; idx >= 0; idx = previousHeading[idx]!) {
+      const candidate = all[idx]!;
+      if (batchIds.has(candidate.id)) continue;
+      parts.push(`[Section] ${candidate.source}`);
+      break;
     }
-  }
-  for (const s of all) {
-    if (paragraphs.has(s.paragraphId) && !batchIds.has(s.id) && s.kind !== 'formula') {
-      neighbors.push(s.source);
+
+    const neighbors: string[] = [];
+    const before = all[firstIdx - 1];
+    if (before && !batchIds.has(before.id) && before.kind !== 'formula' && !paragraphIds.has(before.paragraphId)) {
+      neighbors.push(before.source);
     }
-  }
-  if (lastIdx >= 0 && lastIdx + 1 < all.length) {
-    const next = all[lastIdx + 1]!;
-    if (!batchIds.has(next.id) && next.kind !== 'formula' && !paragraphs.has(next.paragraphId)) {
+    const related = [...paragraphIds].flatMap((id) => paragraphs.get(id) ?? []).sort((a, b) => a - b);
+    for (const index of related) {
+      const sentence = all[index]!;
+      if (!batchIds.has(sentence.id)) neighbors.push(sentence.source);
+    }
+    const next = lastIdx >= 0 ? all[lastIdx + 1] : undefined;
+    if (next && !batchIds.has(next.id) && next.kind !== 'formula' && !paragraphIds.has(next.paragraphId)) {
       neighbors.push(next.source);
     }
-  }
-
-  if (neighbors.length) parts.push(neighbors.join(' '));
-  return parts.join('\n').slice(0, maxChars);
+    if (neighbors.length) parts.push(neighbors.join(' '));
+    return parts.join('\n').slice(0, maxChars);
+  };
 }
 
 export function packBatches(
   selected: TranslationSentence[],
   limits: Pick<ReturnType<typeof prepareTranslation>, 'sentences' | 'characters' | 'overhead'>,
-) {
+  priorityPage?: number,
+): TranslationSentence[][] {
+  if (priorityPage !== undefined) {
+    const isPriority = (s: TranslationSentence) => s.anchor.pages.some((p) => p.pageIndex === priorityPage);
+    const priority = selected.filter(isPriority);
+    if (priority.length) {
+      const first = packBatches(priority.slice(0, 3), {
+        ...limits,
+        characters: Math.min(limits.characters, 800),
+      })[0]!;
+      return [
+        first,
+        ...packBatches(priority.slice(first.length), limits),
+        ...packBatches(selected.filter((s) => !isPriority(s)), limits),
+      ];
+    }
+  }
   const batches: TranslationSentence[][] = [];
   let size = 0;
   for (const sentence of selected) {

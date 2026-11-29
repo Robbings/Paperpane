@@ -16,6 +16,7 @@ export interface NormalizedLlmTranslationSettings {
   batchSentences: number;
   batchCharacters: number;
   requestsPerMinute: number;
+  rateMode: 'auto' | 'manual';
   thinking: 'off' | 'follow';
   protectFormulas: boolean;
   continueInBackground: boolean;
@@ -31,8 +32,12 @@ export function llmTranslationSettings(runtime: RuntimeConfig): NormalizedLlmTra
       return [k, typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback];
     }),
   ) as typeof LLM_TRANSLATION_DEFAULTS;
+  // Older settings could write the default RPM while editing an unrelated field.
+  const rateMode = saved?.rateMode ??
+    (numeric.requestsPerMinute === LLM_TRANSLATION_DEFAULTS.requestsPerMinute ? 'auto' : 'manual');
   return {
     ...numeric,
+    rateMode,
     thinking: saved?.thinking === 'follow' ? 'follow' : 'off',
     protectFormulas: saved?.protectFormulas !== false,
     continueInBackground: saved?.continueInBackground !== false,
