@@ -236,7 +236,7 @@ test('createBatchContext includes title, section heading and split-paragraph nei
   assert.equal(createBatchContext(paper, 0)([paper.sentences[4]]), '');
 });
 
-test('inline formula, LaTeX, URL and DOI protection preserves math & prose, escapes Markdown underscores, and rejects lost placeholders', () => {
+test('explicit LaTeX and links are restored while unmarked PDF formulas stay whole', () => {
   // 1. Explicit LaTeX + URL + DOI
   const src1 = 'We optimize $L(\\theta) = \\sum_{i=1}^n \\ell_i(\\theta)$ (code at https://github.com/org/my_repo_v1, DOI: 10.1145/3581783.3612000).';
   const p1 = protectLlmSentence(src1);
@@ -245,22 +245,21 @@ test('inline formula, LaTeX, URL and DOI protection preserves math & prose, esca
   assert.match(p1.masked, /We optimize \{v0\} \(code at \{v1\}, DOI: \{v2\}\)\./);
 
   // Model wraps {v0} in $...$ by mistake — must NOT turn into $$...$$ display math!
-  const restored1 = p1.restoreComplete('我们优化 ${v0}$（代码见 {v1}，DOI：{v2}）。');
+  const restored1 = p1.restoreComplete('我们优化 ${v0}$（代码见 ${v1}$，DOI：{v2}）。');
   assert.equal(restored1.ok, true);
   assert.ok(!restored1.text.includes('$$'), 'must not double-wrap $...$ into $$...$$');
+  assert.ok(!restored1.text.includes('$https:'), 'a URL must not turn into math');
   assert.match(restored1.text, /\$L\(\\theta\) = \\sum_\{i=1\}\^n \\ell_i\(\\theta\)\$/);
   assert.match(restored1.text, /my\\_repo\\_v1/, 'underscores in literal URLs are Markdown-escaped');
 
-  // 2. Extracted PDF symbolic equations without $ delimiters
-  const src2 = 'For any x_i ∈ ℝ^d with α_t ≤ 0.05, convergence holds.';
-  const p2 = protectLlmSentence(src2);
-  assert.equal(p2.hasPlaceholders, true);
-  assert.doesNotMatch(p2.masked, /ℝ|≤/);
-  assert.match(p2.masked, /For any .* with .*, convergence holds\./);
-  const restored2 = p2.restoreComplete('对任意满足 {v1} 的 {v0}，收敛成立。');
-  assert.equal(restored2.ok, true);
-  assert.match(restored2.text, /x\\_i ∈ ℝ\^d/);
-  assert.match(restored2.text, /α\\_t ≤ 0\.05/);
+  // PDF extraction may use spaces for implicit multiplication or flattened limits.
+  for (const source of [
+    'We define x_i = a b + c in the next section.',
+    'Here, f(x) = ∫ 0 1 g(t) dt is the objective.',
+    'For any x_i ∈ ℝ^d with α_t ≤ 0.05, convergence holds.',
+  ]) {
+    assert.equal(protectLlmSentence(source).masked, source);
+  }
 
   // 3. Prose containing '=' with multi-letter English words is NOT masked so prose never goes untranslated
   const proseEq = 'Here Precision = TP / (TP + FP) measures positive predictive accuracy.';
@@ -270,6 +269,7 @@ test('inline formula, LaTeX, URL and DOI protection preserves math & prose, esca
   // 4. Dropped or invented placeholder fails strict verification
   assert.equal(p1.restoreComplete('我们优化 {v0}（缺少后两个占位符）。').ok, false);
   assert.equal(p1.restoreComplete('我们优化 {v0} {v1} {v2} {v9}。').ok, false);
+  assert.equal(p1.restoreComplete('我们优化 {v0} {v0} {v1} {v2}。').ok, false);
 });
 
 test('incremental NDJSON decoder matches full decoder on 1-char streaming, repairs unescaped LaTeX backslashes, and accepts JSON arrays', () => {
@@ -310,7 +310,7 @@ test('incremental NDJSON decoder matches full decoder on 1-char streaming, repai
   assert.equal(arr.get('s2').text, '数组二');
 });
 
-test('LLM engine recovers via unmasked single-sentence simplified fallback when batch drops a placeholder or breaks NDJSON', async () => {
+test('a missing math placeholder retries one sentence with protection and never publishes its broken draft', async () => {
   const calls = [];
   globalThis.__mockTranslate = async (_conn, req) => {
     calls.push({ system: req.system, text: req.text });
@@ -318,12 +318,13 @@ test('LLM engine recovers via unmasked single-sentence simplified fallback when 
       // Round 0 batch of 2 sentences: s1 succeeds, s2 drops its {v0} placeholder!
       await req.onText(
         '{"id":"s1","text":"第一句译文","inferredMath":false}\n' +
-          '{"id":"s2","text":"这句漏掉了公式占位符","inferredMath":false}\n',
+          '{"id":"s2","text":"这是缺少公式的',
       );
+      await req.onText('译文","inferredMath":false}\n');
       return;
     }
-    // Round 1 single-sentence fallback for s2: unmasked plain Markdown response (no JSON!)
-    await req.onText('当 $x = 1$ 时收敛。');
+    await req.onText('当 {v');
+    await req.onText('0} 时收敛。');
   };
 
   const conn = {
@@ -343,7 +344,10 @@ test('LLM engine recovers via unmasked single-sentence simplified fallback when 
       engine.translate(
         { sentences: [s1, s2], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'u1', retryRound: 0 },
         async (out) => {
-          for (const item of out.sentences) if (item.complete) results.set(item.id, item.text);
+          for (const item of out.sentences) {
+            assert.notEqual(item.id, 's2', 'no unverified math preview should be emitted');
+            if (item.complete) results.set(item.id, item.text);
+          }
         },
       ),
     /未完成的句子/,
@@ -351,14 +355,36 @@ test('LLM engine recovers via unmasked single-sentence simplified fallback when 
   assert.equal(results.get('s1'), '第一句译文');
   assert.equal(results.has('s2'), false, 'corrupted placeholder sentence must not be marked complete');
 
-  // Round 1: scheduler retries only remaining [s2] with retryRound=1 -> uses unmasked single-sentence plain Markdown fallback!
+  // The simpler plain-Markdown request still carries the same protected formula.
   await engine.translate(
     { sentences: [s2], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'u1', retryRound: 1 },
     async (out) => {
-      for (const item of out.sentences) if (item.complete) results.set(item.id, item.text);
+      for (const item of out.sentences) {
+        assert.ok(item.complete);
+        results.set(item.id, item.text);
+      }
     },
   );
   assert.equal(results.get('s2'), '当 $x = 1$ 时收敛。');
   assert.match(calls[1].system, /Do NOT output JSON/);
-  assert.equal(calls[1].text, 'Converges when $x = 1$.', 'unmasked retry sends original formula directly');
+  assert.equal(calls[1].text, 'Converges when {v0}.');
+});
+
+test('unmarked PDF math reaches the model as a whole and can be repaired with context', async () => {
+  const task = prepareTranslation(makeResolved({ contextWindow: 128000 }), 'zh-CN');
+  const source = 'We define x_i = a b + c in the next section.';
+  const text = '下一节定义 $x_i = ab + c$。';
+  globalThis.__mockTranslate = async (_connection, request) => {
+    const input = JSON.parse(request.text);
+    assert.equal(input.sentences[0].text, source);
+    assert.match(input.context, /implicit multiplication/);
+    assert.match(request.system, /Typeset unmarked mathematical notation as LaTeX/);
+    await request.onText(JSON.stringify({ id: 's1', text, inferredMath: true }));
+  };
+  const completed = [];
+  await task.engine.translate(
+    { sentences: [sentence('s1', source)], context: 'The paper uses implicit multiplication.', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'math-repair' },
+    async ({ sentences }) => completed.push(...sentences.filter(s => s.complete)),
+  );
+  assert.deepEqual(completed, [{ id: 's1', text, complete: true, inferredMath: true }]);
 });

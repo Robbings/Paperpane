@@ -274,7 +274,7 @@ export function TranslationSection({ draft, onChange, page, note, problems, pref
             <Stepper label="每分钟请求上限" value={llm.requestsPerMinute} min={LLM_TRANSLATION_LIMITS.requestsPerMinute[0]} max={LLM_TRANSLATION_LIMITS.requestsPerMinute[1]} onChange={(requestsPerMinute) => setLlm({ requestsPerMinute })} />
           </SettingRow>
         )}
-        <SettingRow label="保护行内公式与链接" hint="可靠识别的公式、LaTeX 与链接用占位符保护后原样恢复">
+        <SettingRow label="保护行内公式与链接" hint="原样保留有明确标记的公式和链接">
           <Switch label="保护行内公式与链接" hideLabel checked={llm.protectFormulas} onChange={(protectFormulas) => setLlm({ protectFormulas })} />
         </SettingRow>
         <SettingRow label="切换论文时后台继续" hint="离开当前论文时将未完成的翻译交由后台继续，手动暂停除外">
