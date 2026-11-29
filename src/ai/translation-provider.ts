@@ -168,7 +168,9 @@ async function streamTranslationAttempt(
       /insufficient_quota|spend_limit|usage_limit_exceeded|invalid_api_key|authentication|permission_denied|model_not_found|billing|余额不足|额度不足/i.test(
         tag,
       );
-    const length = status === 413 || /max_output_tokens|length_limit|context_length_exceeded|too_many_tokens/i.test(tag);
+    const length =
+      status === 413 || reason === 'length' ||
+      /max_output_tokens|length_limit|context_length_exceeded|maximum context length|too_many_tokens/i.test(tag);
     const rateLimited = status === 429 || /rate[_ -]?limit|too_many_requests|限流|请求过于频繁/i.test(tag);
     const httpTemporary = status !== undefined && [408, 409, 429, 500, 502, 503, 504].includes(status);
     const invalid = /invalid_request_error|unsupported_parameter|invalid_parameter|invalid_argument/i.test(tag);
@@ -204,7 +206,7 @@ async function streamTranslationAttempt(
       retryable,
       fatal,
       diagnostics.retryAfterMs ?? 0,
-      length ? 'content' : retryable ? 'service' : 'none',
+      length ? 'length' : retryable ? 'service' : 'none',
       diagnostics,
     );
   };
@@ -513,7 +515,6 @@ async function streamTranslationAttempt(
       buffer += decoder.decode();
       if (buffer.trim()) await event(buffer);
       report({ timings: { totalMs: elapsed() } });
-      if (!finished && (responses || finishReason !== 'stop')) throw failure({}, '连接在模型完成前断开。');
       if (finishReason && finishReason !== 'stop')
         throw failure(
           {},
@@ -521,6 +522,7 @@ async function streamTranslationAttempt(
           undefined,
           finishReason === 'length' ? 'max_output_tokens' : finishReason,
         );
+      if (!finished && (responses || finishReason !== 'stop')) throw failure({}, '连接在模型完成前断开。');
     } finally {
       await reader.cancel().catch(() => {});
       reader.releaseLock();

@@ -30,6 +30,8 @@ export async function runTranslationQueue<T>(
     execute: (item: T, attempt: number, signal: AbortSignal, pacing: QueuePacingSnapshot) => Promise<void>;
     onRetry: (item: T, attempt: number, delay: number, error: string) => Promise<void>;
     split?: (item: T) => T[];
+    /** Decompose an exhausted item into independent jobs, each with its own retry budget. */
+    fallback?: (item: T) => T[];
     onContentExhausted: (item: T, error: string) => Promise<void>;
     maxRetries?: number;
     baseDelay?: number;
@@ -154,17 +156,20 @@ export async function runTranslationQueue<T>(
           );
         } else {
           // Content / format / length failure: isolate to this batch without slowing down the provider.
-          if (job.contentRetries >= (options.maxRetries ?? 2)) {
+          const exhausted = job.contentRetries >= (options.maxRetries ?? 2);
+          const parts = exhausted
+            ? options.fallback?.(job.item) ?? []
+            : options.split?.(job.item) ?? [job.item];
+          if (exhausted && !parts.length) {
             await options.onContentExhausted(job.item, policy.message);
             return;
           }
           const delay = Math.max(policy.retryAfterMs, contentDelay * 2 ** job.contentRetries);
-          const parts = options.split?.(job.item) ?? [job.item];
           pending.push(
             ...parts.map((item) => ({
               item,
               attempt: job.attempt + 1,
-              contentRetries: job.contentRetries + 1,
+              contentRetries: exhausted ? 0 : job.contentRetries + 1,
               readyAt: Date.now() + delay,
             })),
           );

@@ -1,5 +1,5 @@
 import type { TranslationDiagnostics } from '@/contracts/translation';
-export type Recovery = 'service' | 'content' | 'none';
+export type Recovery = 'service' | 'content' | 'length' | 'none';
 /** Error classification belongs to the transport, not to a catch-all retry loop. */
 export class TranslationError extends Error {
   constructor(message: string, readonly retryable = false, readonly fatal = false,

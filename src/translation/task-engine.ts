@@ -89,6 +89,9 @@ export function prepareTranslation(
   const usableOut = Math.max(128, outTokens - reasoningReserve);
   const systemReserve = 420;
   const usableIn = Math.max(160, windowTokens - outTokens - systemReserve);
+  // A stand-alone sentence has no neighboring context or NDJSON overhead.
+  // Use its own budget so a small batch setting does not chop up ordinary sentences.
+  const maxSentenceCharacters = Math.floor(Math.min(usableIn * 1.45, usableOut * 2));
 
   // Respect both output token capacity (NDJSON + translated text) and input context window.
   const outputSafeChars = Math.max(200, Math.floor(usableOut * 1.1));
@@ -107,6 +110,7 @@ export function prepareTranslation(
   return {
     engine: createLlmEngine(c, {
       maxContextCharacters,
+      maxSentenceCharacters,
       protectFormulas: settings.protectFormulas,
       tpmLimit: schedule.tpmLimit,
     }),

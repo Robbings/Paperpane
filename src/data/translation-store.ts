@@ -1,5 +1,5 @@
 import { PaperDatabase, type StoredDocument } from './database';
-import type { ExtractedPaper, SentenceTranslation, TranslationRun } from '@/contracts/translation';
+import { sentenceFinished, type ExtractedPaper, type SentenceTranslation, type TranslationRun } from '@/contracts/translation';
 import type { DocumentRef } from '@/contracts/document';
 
 const request = <T>(r: IDBRequest<T>) =>
@@ -80,16 +80,21 @@ export class TranslationStore extends PaperDatabase {
       }
       if (!chosen) return undefined;
       const wal = (await request(meta.get(this.walKey(ref, chosen.id))))?.value as TranslationWalRecord | undefined;
-      if (!wal || wal.baseRevision !== chosen.revision) return chosen;
-      const mergedOutputs: Record<string, SentenceTranslation> = { ...chosen.outputs };
-      for (const [id, out] of Object.entries(wal.outputs)) {
-        mergedOutputs[id] = out.state === 'streaming' ? { ...out, state: 'partial' } : out;
+      if (wal?.baseRevision === chosen.revision) {
+        for (const [id, out] of Object.entries(wal.outputs)) {
+          chosen.outputs[id] = out.state === 'streaming' ? { ...out, state: 'partial' } : out;
+        }
+        if (wal.updatedAt > chosen.updatedAt) chosen.updatedAt = wal.updatedAt;
       }
-      return {
-        ...chosen,
-        updatedAt: wal.updatedAt > chosen.updatedAt ? wal.updatedAt : chosen.updatedAt,
-        outputs: mergedOutputs,
-      };
+      // Older runs recorded exhausted sentences as completed source-only results.
+      for (const out of Object.values(chosen.outputs)) {
+        if (out.state === 'original' && out.error) out.state = 'failed';
+      }
+      if (chosen.phase === 'completed' && chosen.requested.some((id) => !sentenceFinished(chosen.outputs[id]))) {
+        chosen.phase = 'failed';
+        chosen.error = '部分句子未译出，可重试未完成部分。';
+      }
+      return chosen;
     });
   }
 

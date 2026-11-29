@@ -113,7 +113,7 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
         id:s.id, pageIndex, endsOnPage:s.anchor.pages.at(-1)!.pageIndex, kind:s.kind,
         source:showOriginal && mode==='parallel' ? '' : s.source+' ',
         text:s.kind==='formula' ? '公式 · 查看原文' : showOriginal ? s.source : out?.text ?? '',
-        state:s.kind==='formula' || out?.state==='original' ? 'done' : showOriginal ? 'pending' : out?.state ?? 'pending',
+        state:s.kind==='formula' || out?.state==='original' ? 'done' : out?.state === 'failed' ? 'failed' : showOriginal ? 'pending' : out?.state ?? 'pending',
         inferredMath:out?.inferredMath, approximate:s.approximate,
         paragraphStart:i===0 || owned[i-1]?.paragraphId!==s.paragraphId
       };
@@ -128,7 +128,8 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
     }
     const other=[...counts].sort((a,b)=>b[1]-a[1])[0]?.[0];
     const engineLabel=other ? (options.some(o=>o.value===other) ? engineName(options,other) : '其他引擎') : undefined;
-    return {pageIndex,engineLabel,sentences:view,state:!covered.length?'failed':covered.every(s=>sentenceFinished(session?.output(s.id)))?'done':covered.some(s=>session?.output(s.id).state==='streaming')?'translating':started?'partial':'untranslated',error:!covered.length?'此页没有可翻译的文字，扫描件暂不支持。':undefined};
+    const failed=session?.run?.phase==='failed' && covered.some(s=>session.output(s.id).state==='failed');
+    return {pageIndex,engineLabel,sentences:view,state:!covered.length||failed?'failed':covered.every(s=>sentenceFinished(session?.output(s.id)))?'done':covered.some(s=>session?.output(s.id).state==='streaming')?'translating':started?'partial':'untranslated',error:!covered.length?'此页没有可翻译的文字，扫描件暂不支持。':undefined};
   });
   const run=session?.run;
   useTranslationProblem(session);
@@ -162,7 +163,7 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
           if (!out.text) return s.text;
           return out.engine?.startsWith('mt:') ? literalTranslation(s.text) : <TranslationMarkdown text={s.text} inferredMath={s.inferredMath}/>;
         }} pages={pages} mode={mode} onMode={setMode} follow={follow} onFollow={setFollow} onClose={()=>{setOpen(false);setActive(null);}} activeId={active} onHover={setActive} onLocate={id=>{const s=sentences.find(x=>x.id===id);if(s){followGuard.current.suppressUntil=Date.now()+1500;setActive(id);void owner?.reader.locate(s.anchor);}}} reveal={reveal}
-        task={{saveFailed:session.saveFailed,completedSentences:progressRun?.requested.filter(id=>sentenceFinished(progressRun.outputs[id])).length,totalSentences:progressRun?.requested.length,phase:session.error?'failed':run?.phase??'idle',completedPages:pages.filter(p=>p.state==='done').length,totalPages:pageCount,current:session.retrying.size?`${session.activeRequests} 个请求进行中，${session.retrying.values().next().value}`:session.activeRequests?`${session.activeRequests} 个请求并发`:undefined,error:busy && run?.error ? '正在等待重试' : undefined}}
+        task={{saveFailed:session.saveFailed,completedSentences:progressRun?.requested.filter(id=>sentenceFinished(progressRun.outputs[id])).length,totalSentences:progressRun?.requested.length,phase:session.error?'failed':run?.phase??'idle',completedPages:pages.filter(p=>p.state==='done').length,totalPages:pageCount,current:session.retrying.size?`${session.activeRequests} 个请求进行中，${session.retrying.values().next().value}`:session.activeRequests?`${session.activeRequests} 个请求并发`:undefined,error:busy ? run?.error && '正在等待重试' : session.error ?? run?.error}}
         onTranslatePage={p=>start(p,session.needsRepeat(p))} onTranslateAll={()=>start()} onPause={()=>void session.pauseFromReader()} onResume={()=>session.failure?void session.retryLast():session.saveFailed?void session.retrySave():start(run?.scope?.page,true,run?.requested,false,run?.profile.language??preferences.translationLanguage)} onRetryPage={p=>start(p,true)} onRetranslatePage={page=>start(page,false,undefined,true)} onRetranslateAll={()=>start(undefined,false,undefined,true)}/>
     </div>;
   return {shell:{open,onToggle:()=>setOpen(o=>!o),pane:panel},overlay};

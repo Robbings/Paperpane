@@ -551,6 +551,9 @@ export class TranslationSession {
       const batches = packBatches(selected, task);
       const minInterval = task.minInterval ?? Math.ceil(60_000 / task.rpm);
       const initialInterval = task.initialInterval ?? minInterval;
+      const remainingSentences = (batch: TranslationSentence[]) =>
+        batch.filter((s) => !sentenceFinished(this.run!.outputs[s.id]));
+      let contentExhausted = false;
       const result = await runTranslationQueue(batches, {
         concurrency: task.concurrency,
         initialConcurrency: task.initialConcurrency ?? task.concurrency,
@@ -561,7 +564,7 @@ export class TranslationSession {
           for (const sentence of batch) this.retrying.delete(sentence.id);
           if (!this.retrying.size) this.run!.error = undefined;
           this.scheduleUpdate();
-          const remaining = batch.filter((s) => !sentenceFinished(this.run!.outputs[s.id]));
+          const remaining = remainingSentences(batch);
           if (remaining.length) {
             await this.translateBatch(
               task.engine,
@@ -576,16 +579,19 @@ export class TranslationSession {
           }
         },
         split: (batch) => {
-          const remaining = batch.filter((s) => !sentenceFinished(this.run!.outputs[s.id]));
+          const remaining = remainingSentences(batch);
           const middle = Math.ceil(remaining.length / 2);
           return [remaining.slice(0, middle), remaining.slice(middle)].filter((part) => part.length);
         },
+        fallback: resolved.kind === 'llm'
+          ? (batch) => batch.length > 1 ? remainingSentences(batch).map((sentence) => [sentence]) : []
+          : undefined,
         onContentExhausted: async (batch, reason) => {
           signal.throwIfAborted();
-          for (const sentence of batch) {
-            if (!sentenceFinished(this.run!.outputs[sentence.id])) {
-              this.run!.outputs[sentence.id] = { state: 'original', text: '', error: reason };
-            }
+          for (const sentence of remainingSentences(batch)) {
+            const previous = this.run!.outputs[sentence.id];
+            this.run!.outputs[sentence.id] = { ...previous, state: 'failed', text: previous?.text ?? '', error: reason };
+            contentExhausted = true;
           }
           await this.save(false, false);
           this.flushUpdate();
@@ -601,18 +607,20 @@ export class TranslationSession {
       });
       if (this.saveFailed) throw new Error('译文未能保存，请保持此页打开后重试保存。');
       this.retrying.clear();
-      this.run.error = result.errors.length ? [...new Set(result.errors)].join(' ') : undefined;
+      const errors = new Set(result.errors);
+      if (contentExhausted) errors.add('部分句子未译出，已保留已有译文。');
+      this.run.error = errors.size ? [...errors].join(' ') : undefined;
       this.run.phase =
         this.pauseRequested || this.abort.signal.aborted
           ? 'paused'
-          : result.errors.length
+          : errors.size
             ? 'failed'
             : this.run.requested.every((id) => sentenceFinished(this.run!.outputs[id]))
               ? 'completed'
               : 'paused';
       await this.save(false, true);
       signal.throwIfAborted();
-      if (result.errors.length) throw new Error(this.run.error);
+      if (errors.size) throw new Error(this.run.error);
     } catch (e) {
       if (signal.aborted && !this.saveFailed) {
         // Early cancellation never owns the previously loaded run and must not save it.

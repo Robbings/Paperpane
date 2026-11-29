@@ -352,6 +352,36 @@ test('transport downgrades automatically when a relay rejects auto-generated thi
   }
 });
 
+test('a chat stream that stops at its length limit is classified even without a DONE frame', async () => {
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":"length"}]}\n\n',
+    { headers: { 'content-type': 'text/event-stream' } },
+  );
+  try {
+    const connection = {
+      endpoint: { id: 'fixture', presetId: 'custom', protocol: 'openai-chat', baseUrl: 'https://length.test/v1' },
+      model: makeModel(),
+      key: '',
+      view: { features: [], runtime: { timeoutSec: 15, concurrency: 1, maxOutputTokens: null } },
+    };
+    let partial = '';
+    await assert.rejects(
+      streamTranslationText(
+        connection,
+        [{ role: 'user', content: 'Long sentence' }],
+        new AbortController().signal,
+        async (delta) => { partial += delta; },
+        { sessionId: 'length-test' },
+      ),
+      error => error.retryable && error.recovery === 'length',
+    );
+    assert.equal(partial, 'partial');
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test('activity-aware stream timeout keeps active slow streams alive past single idle window while aborting stalled streams', async () => {
   const oldFetch = globalThis.fetch;
   try {

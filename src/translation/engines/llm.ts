@@ -33,30 +33,61 @@ function unwrapSingleFallbackText(raw: string, expectedId: string): string {
   if (!cleaned) return '';
   const fence = /^```(?:json|markdown|md|text)?\s*\n([\s\S]*?)\n?```$/i.exec(cleaned);
   if (fence) cleaned = fence[1]!.trim();
-  if (cleaned.startsWith('{')) {
+  if (/^(?:\{\s*"|\[\s*\{)/.test(cleaned)) {
     const decoded = decodeTranslations(cleaned, new Set([expectedId])).get(expectedId);
-    if (decoded?.text) return decoded.text.trim();
+    if (decoded?.complete) return decoded.text.trim();
     try {
       const parsed = JSON.parse(cleaned);
-      if (parsed && typeof parsed.text === 'string') return parsed.text.trim();
-    } catch {
-      /* Plain text starting with `{v0}` placeholder is valid Markdown, not JSON. */
-    }
+      if (parsed && parsed.id === undefined && typeof parsed.text === 'string') return parsed.text.trim();
+    } catch {}
+    return '';
   }
   return cleaned;
 }
 
 export interface LlmEngineOptions {
   maxContextCharacters?: number;
+  maxSentenceCharacters?: number;
   protectFormulas?: boolean;
   tpmLimit?: number;
+}
+
+function splitLongSentence(text: string, limit: number): string[] {
+  if (text.length <= limit) return [text];
+  const chunks: string[] = [];
+  for (let offset = 0; offset < text.length;) {
+    const remaining = text.length - offset;
+    if (remaining <= limit) {
+      chunks.push(text.slice(offset));
+      break;
+    }
+    // Balance the chunks, preferring a clause boundary to cutting through a word.
+    const size = Math.ceil(remaining / Math.ceil(remaining / limit));
+    const window = text.slice(offset, offset + size);
+    const clause = [...window.matchAll(/[;,:，；、。！？]\s*|\n+/g)].at(-1);
+    const space = [...window.matchAll(/\s+/g)].at(-1);
+    const boundary = clause && clause.index >= size * 0.65 ? clause : space;
+    let end = offset + (boundary && boundary.index >= size * 0.5 ? boundary.index + boundary[0].length : size);
+    const brace = text.lastIndexOf('{', end - 1);
+    const placeholder = brace >= offset ? /^\{(?:v|p[a-z0-9]{4})\d+\}/.exec(text.slice(brace)) : null;
+    if (placeholder && brace + placeholder[0].length > end) {
+      end = brace > offset ? brace : brace + placeholder[0].length;
+    }
+    // A forced cut in a word or a no-space script must not break a Unicode code point.
+    if (/[\uDC00-\uDFFF]/.test(text[end] ?? '')) end--;
+    chunks.push(text.slice(offset, end));
+    offset = end;
+  }
+  return chunks;
 }
 
 export function createLlmEngine(connection: Connection, options: LlmEngineOptions = {}): TranslationEngine {
   const client = createModelClient(connection);
   const maxContext = options.maxContextCharacters ?? 8000;
+  const maxSentenceCharacters = options.maxSentenceCharacters ?? Infinity;
   const protectFormulas = options.protectFormulas !== false;
   const unmaskedRetry = new Set<string>();
+  const smallerSentenceLimits = new Map<string, number>();
 
   return {
     id: 'llm',
@@ -72,70 +103,77 @@ export function createLlmEngine(connection: Connection, options: LlmEngineOption
           ? `\nSource language: ${input.sourceLanguage}.`
           : '\nDetect the source language automatically.';
 
-      const useSingleFallback =
-        input.sentences.length === 1 &&
-        ((input.retryRound ?? 0) >= 1 || unmaskedRetry.has(input.sentences[0]!.id));
+      const sentence = input.sentences.length === 1 ? input.sentences[0] : undefined;
+      const sentenceLimit = sentence ? smallerSentenceLimits.get(sentence.id) ?? maxSentenceCharacters : Infinity;
+      const singleMask = sentence && protectFormulas &&
+        (!unmaskedRetry.has(sentence.id) || sentence.source.length > sentenceLimit)
+        ? protectLlmSentence(sentence.source)
+        : undefined;
+      const singleText = singleMask?.masked ?? sentence?.source ?? '';
 
-      if (useSingleFallback) {
-        const sentence = input.sentences[0]!;
-        const mask =
-          protectFormulas && !unmaskedRetry.has(sentence.id)
-            ? protectLlmSentence(sentence.source)
-            : protectLlmSentence('');
-        const maskedText = mask.hasPlaceholders ? mask.masked : sentence.source;
+      if (sentence && ((input.retryRound ?? 0) >= 1 || unmaskedRetry.has(sentence.id) || singleText.length > sentenceLimit)) {
+        const chunks = splitLongSentence(singleText, sentenceLimit);
         const system =
-          singleSentenceFallbackInstructions(input.language, custom, mask.hasPlaceholders) + sourceLangHint;
-        let raw = '';
-        await client.translate(
-          {
-            system,
-            text: maskedText,
-            sessionId: input.sessionId,
-            onDiagnostics: input.onDiagnostics,
-            minIntervalMs: input.minIntervalMs,
-            estimatedTokens: estimateTranslationTokens(system.length + maskedText.length),
-            tpmLimit: options.tpmLimit,
-            onText: async (delta) => {
-              raw += delta;
-              const preview = unwrapSingleFallbackText(raw, sentence.id);
-              if (preview) {
-                await onOutput({
-                  raw: delta,
-                  sentences: [
-                    {
+          singleSentenceFallbackInstructions(input.language, custom, singleMask?.hasPlaceholders) + sourceLangHint +
+          (chunks.length > 1 ? '\nTranslate only the given fragment. Do not complete or repeat missing parts of the sentence.' : '');
+        const translated: string[] = [];
+        for (const text of chunks) {
+          input.signal.throwIfAborted();
+          let raw = '';
+          try {
+            await client.translate(
+              {
+                system,
+                text,
+                sessionId: input.sessionId,
+                onDiagnostics: input.onDiagnostics,
+                minIntervalMs: input.minIntervalMs,
+                estimatedTokens: estimateTranslationTokens(system.length + text.length),
+                tpmLimit: options.tpmLimit,
+                onText: async (delta) => {
+                  raw += delta;
+                  const fragment = unwrapSingleFallbackText(raw, sentence.id);
+                  const preview = [...translated, fragment].join(' ').trim();
+                  await onOutput({
+                    raw: delta,
+                    sentences: preview ? [{
                       id: sentence.id,
-                      text: mask.hasPlaceholders ? mask.restoreStreaming(preview) : preview,
+                      text: singleMask?.restoreStreaming(preview) ?? preview,
                       complete: false,
                       inferredMath: false,
-                    },
-                  ],
-                });
-              } else {
-                await onOutput({ raw: delta, sentences: [] });
-              }
-            },
-          },
-          input.signal,
-        );
-        const unwrapped = unwrapSingleFallbackText(raw, sentence.id);
-        if (!unwrapped) {
-          throw new TranslationError('模型未返回有效译文，将重试未完成的句子。', true, false, 0, 'content');
-        }
-        if (mask.hasPlaceholders) {
-          const checked = mask.restoreComplete(unwrapped);
-          if (!checked.ok) {
-            unmaskedRetry.add(sentence.id);
-            throw new TranslationError('公式占位符校验未通过，将改用原文直译重试。', true, false, 0, 'content');
+                    }] : [],
+                  });
+                },
+              },
+              input.signal,
+            );
+          } catch (error) {
+            // A provider's actual length rejection can refine an optimistic estimate.
+            const minimum = 256;
+            if (error instanceof TranslationError && error.recovery === 'length' && text.length > minimum) {
+              smallerSentenceLimits.set(sentence.id, Math.max(minimum, Math.floor(text.length / 2)));
+            }
+            throw error;
           }
-          await onOutput({
-            raw: '',
-            sentences: [{ id: sentence.id, text: checked.text, complete: true, inferredMath: false }],
-          });
-          return;
+          const fragment = unwrapSingleFallbackText(raw, sentence.id);
+          if (!fragment) {
+            throw new TranslationError('模型未返回有效译文，将重试未完成的句子。', true, false, 0, 'content');
+          }
+          translated.push(fragment);
+        }
+        input.signal.throwIfAborted();
+        const unwrapped = translated.join(' ');
+        const checked = singleMask?.restoreComplete(unwrapped);
+        if (checked && !checked.ok) {
+          if (sentence.source.length > sentenceLimit) {
+            throw new TranslationError('长句译文缺少公式或链接，正在重试。', true, false, 0, 'content');
+          }
+          unmaskedRetry.add(sentence.id);
+          throw new TranslationError('公式占位符校验未通过，将改用原文直译重试。', true, false, 0, 'content');
         }
         await onOutput({
           raw: '',
-          sentences: [{ id: sentence.id, text: unwrapped, complete: true, inferredMath: false }],
+          sentences: [{ id: sentence.id, text: checked?.text ?? unwrapped, complete: true, inferredMath: false }],
         });
         return;
       }
@@ -145,7 +183,7 @@ export function createLlmEngine(connection: Connection, options: LlmEngineOption
       let anyPlaceholders = false;
       const preparedSentences = input.sentences.map((s) => {
         if (protectFormulas && !unmaskedRetry.has(s.id)) {
-          const m = protectLlmSentence(s.source);
+          const m = singleMask ?? protectLlmSentence(s.source);
           masks.set(s.id, m);
           if (m.hasPlaceholders) anyPlaceholders = true;
           return {

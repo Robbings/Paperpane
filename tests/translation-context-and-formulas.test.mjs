@@ -10,6 +10,7 @@ const { outputFiles } = await build({
     contents: `
       export { prepareTranslation, packBatches, buildBatchContext } from './src/translation/task-engine';
       export { createLlmEngine } from './src/translation/engines/llm';
+      export { TranslationError } from './src/translation/errors';
       export { normalizeTranslationMarkdown } from './src/translation/markdown';
     `,
     resolveDir: process.cwd(),
@@ -39,7 +40,7 @@ const { outputFiles } = await build({
     },
   ],
 });
-const { prepareTranslation, packBatches, buildBatchContext, createLlmEngine } = await import(
+const { prepareTranslation, packBatches, buildBatchContext, createLlmEngine, TranslationError } = await import(
   'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
 );
 
@@ -59,8 +60,7 @@ const sentence = (id, source, paragraphId = 'p1', kind = 'text', page = 0) => ({
   warnings: [],
 });
 
-test('short context windows and small maxOutputTokens automatically scale down batch size and context budget', () => {
-  const makeResolved = (modelOverrides, runtimeOverrides = {}) => ({
+const makeResolved = (modelOverrides, runtimeOverrides = {}) => ({
     kind: 'llm',
     key: 'llm:m1',
     label: 'Test',
@@ -89,8 +89,9 @@ test('short context windows and small maxOutputTokens automatically scale down b
         sync: { enabled: false, webdavUrl: '', username: '', hasPassword: false, uploadPdfs: false },
       },
     },
-  });
+});
 
+test('short context windows and small maxOutputTokens automatically scale down batch size and context budget', () => {
   // 1. Tiny 2048-token context model
   const tiny = prepareTranslation(makeResolved({ contextWindow: 2048 }), 'zh-CN');
   assert.ok(tiny.characters < 1000, `expected <1000 chars for 2k window, got ${tiny.characters}`);
@@ -138,6 +139,65 @@ test('short context windows and small maxOutputTokens automatically scale down b
   const packedFull = packBatches(manySentences, full);
   assert.ok(packedTiny.length >= 4);
   assert.equal(packedFull.length, 1);
+});
+
+test('only exceptionally long sentences are fragmented, with formulas, links, and sentence identity retained', async () => {
+  const task = prepareTranslation(makeResolved({ contextWindow: 2048, maxOutputTokens: 512 }), 'zh-CN');
+  const ordinary = 'Ordinary technical wording with an example and supporting data, '.repeat(12) + 'as shown.';
+  assert.ok(ordinary.length > task.characters);
+  const calls = [];
+  const completed = [];
+  globalThis.__mockTranslate = async (_connection, request) => {
+    calls.push({ text: request.text, sessionId: request.sessionId });
+    // Echo the source to check no text, Unicode characters, or protected tokens are dropped at the cuts.
+    await request.onText(request.text);
+  };
+  const translate = (source, retryRound = 0) => task.engine.translate(
+    { sentences: [sentence('s1', source)], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'same-session', retryRound },
+    async ({ sentences }) => completed.push(...sentences.filter(s => s.complete)),
+  );
+  await translate(ordinary, 1);
+  assert.deepEqual(calls.map(c => c.text), [ordinary]);
+  assert.equal(completed[0].text, ordinary);
+
+  calls.length = 0;
+  completed.length = 0;
+  const formula = '$\\frac{x_i}{y} \\leq 0.05$';
+  const link = 'https://example.org/archive_v1';
+  const oversized = `${ordinary} ${formula}; ${'Extensive additional criteria with supporting detail, '.repeat(190)} ${link}.`;
+  await translate(oversized);
+  assert.ok(calls.length > 2);
+  assert.ok(calls.every(c => c.text.length <= 1024 && c.sessionId === 'same-session'));
+  assert.equal(calls.map(c => c.text).join(''), protectLlmSentence(oversized).masked);
+  assert.equal(completed.length, 1);
+  assert.equal(completed[0].id, 's1');
+  assert.ok(completed[0].text.includes(formula));
+  assert.ok(completed[0].text.includes('https://example.org/archive\\_v1'));
+});
+
+test('a standalone provider length rejection refines the budget, but malformed output does not', async () => {
+  const task = prepareTranslation(makeResolved({ contextWindow: 128000, maxOutputTokens: 4096 }), 'zh-CN');
+  const source = 'The measurement was repeated under controlled conditions; '.repeat(26).trim();
+  const requests = [];
+  let result = 'malformed';
+  globalThis.__mockTranslate = async (_connection, request) => {
+    requests.push(request.text);
+    if (result === 'malformed') return request.onText('{"id":"s1","text":"unfinished');
+    if (result === 'over-limit') throw new TranslationError('length', true, false, 0, 'length');
+    return request.onText('已翻译。');
+  };
+  const translate = () => task.engine.translate(
+    { sentences: [sentence('s1', source)], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 's', retryRound: 1 },
+    async () => {},
+  );
+  await assert.rejects(translate, /未返回有效译文/);
+  result = 'over-limit';
+  await assert.rejects(translate, /length/);
+  assert.deepEqual(requests, [source, source]);
+  result = 'complete';
+  await translate();
+  assert.ok(requests.length > 3);
+  assert.equal(requests.slice(2).join(''), source);
 });
 
 test('buildBatchContext includes title, section heading and split-paragraph neighbors without duplicating batch sentences', () => {

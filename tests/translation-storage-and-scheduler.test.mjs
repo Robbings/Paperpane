@@ -168,6 +168,64 @@ const makePaper = (ref, count = 6) => ({
   })),
 });
 
+test('malformed batches reach single-sentence retries and only failed sentences are resent on resume', async () => {
+  const store = new TranslationStore();
+  const ref = { documentId: 'malformed-batch-doc', fileVersion: 'v1' };
+  await seedDocument(store, ref);
+  const paper = makePaper(ref, 13);
+  const session = new TranslationSession(ref, async () => paper, () => {});
+  const calls = [];
+  let rejectLast = true;
+  globalThis.__translateImpl = async ({ sentences, retryRound }, onOutput) => {
+    const ids = sentences.map((s) => s.id);
+    calls.push(ids);
+    if (ids.length > 1) {
+      if (ids.includes('s0')) {
+        await onOutput({ raw: '', sentences: [{ id: 's0', text: '已收到的译文', complete: true }] });
+      }
+      throw new TranslationError('invalid NDJSON', true, false, 0, 'content');
+    }
+    const id = ids[0];
+    if (rejectLast) assert.ok(retryRound >= 1, 'the retry can use the plain-text prompt');
+    if (id === 's12' && rejectLast) throw new TranslationError('no translation', true, false, 0, 'content');
+    await onOutput({ raw: '', sentences: [{ id, text: '译文 ' + id, complete: true }] });
+  };
+  try {
+    await session.load();
+    await session.start('zh-CN');
+    assert.deepEqual(calls.filter(ids => ids.length > 1).map(ids => ids.length), [13, 6, 6, 3, 3, 3, 3]);
+    assert.deepEqual(new Set(calls.slice(1).flat()), new Set(paper.sentences.slice(1).map(s => s.id)));
+    assert.equal(calls.filter(ids => ids.length === 1 && ids[0] === 's12').length, 3);
+    assert.equal(session.run.phase, 'failed');
+    assert.equal(session.output('s0').text, '已收到的译文');
+    assert.equal(session.output('s12').state, 'failed');
+    assert.equal(Object.values(session.run.outputs).filter(out => out.state === 'done').length, 12);
+
+    // The previous build persisted source-only failures as completed.
+    const saved = await store.latest(ref);
+    await store.saveRun({
+      ...saved,
+      revision: 'legacy',
+      phase: 'completed',
+      error: undefined,
+      outputs: { ...saved.outputs, s12: { state: 'original', text: '', error: 'no translation' } },
+    }, saved.revision);
+    const restored = await store.latest(ref);
+    assert.equal(restored.phase, 'failed');
+    assert.equal(restored.outputs.s12.state, 'failed');
+
+    calls.length = 0;
+    rejectLast = false;
+    await session.resume('zh-CN');
+    assert.deepEqual(calls, [['s12']]);
+    assert.equal(session.run.sessionId, saved.sessionId);
+    assert.equal(session.run.phase, 'completed');
+  } finally {
+    await session.dispose();
+    await store.close();
+  }
+});
+
 test('streaming 180 token deltas avoids per-delta full saveRun writes, coalesces UI updates, and writes minimal changes log entries', async () => {
   const store = new TranslationStore();
   const ref = { documentId: 'stream-perf-doc', fileVersion: 'v1' };

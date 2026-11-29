@@ -83,6 +83,7 @@ export function useSelectionTranslation(owner: ReaderController | undefined, pre
     sourceRects={()=>owner?.rects(card.anchor)??[]}
     subscribeGeometry={listener=>owner?.reader.subscribeProjection('viewport',listener)??(()=>{})}
     hasOutput={!!(output.text || card.text)}
+    error={session.error ?? session.run?.error}
     paused={session.run?.phase==='paused'||session.run?.phase==='interrupted'} retrying={!!session.retrying.size} saveFailed={session.saveFailed}
     onTranslate={(source,target,engine)=>void translate(source,target,engine)} onClose={()=>void close()}
     onPause={()=>void session.pause()} onRetry={()=>void(session.saveFailed?session.retrySave():session.resume(card.targetLanguage))}
