@@ -133,12 +133,9 @@ export function createLlmEngine(connection: Connection, options: LlmEngineOption
                 tpmLimit: options.tpmLimit,
                 onText: async (delta) => {
                   raw += delta;
-                  if (singleMask?.hasPlaceholders) {
-                    await onOutput({ raw: delta, sentences: [] });
-                    return;
-                  }
                   const fragment = unwrapSingleFallbackText(raw, sentence.id);
-                  const preview = [...translated, fragment].join(' ').trim();
+                  const text = [...translated, fragment].join(' ').trim();
+                  const preview = singleMask?.restorePreview(text) ?? text;
                   await onOutput({
                     raw: delta,
                     sentences: preview ? [{
@@ -170,6 +167,13 @@ export function createLlmEngine(connection: Connection, options: LlmEngineOption
         const unwrapped = translated.join(' ');
         const checked = singleMask?.restoreComplete(unwrapped);
         if (checked && !checked.ok) {
+          const preview = singleMask?.restorePreview(unwrapped, true);
+          if (preview) {
+            await onOutput({
+              raw: '',
+              sentences: [{ id: sentence.id, text: preview, complete: false, inferredMath: false }],
+            });
+          }
           throw new TranslationError('译文未完整保留公式或链接。', true, false, 0, 'content');
         }
         await onOutput({
@@ -218,12 +222,14 @@ export function createLlmEngine(connection: Connection, options: LlmEngineOption
             out.push(item);
             continue;
           }
-          // Incomplete or corrupt placeholders should never reach the reader or the saved translation.
-          if (!item.complete) continue;
-          const checked = mask.restoreComplete(item.text);
-          if (!checked.ok) continue;
-          completedValid.add(item.id);
-          out.push({ ...item, text: checked.text, complete: true });
+          const checked = item.complete ? mask.restoreComplete(item.text) : undefined;
+          if (checked?.ok) {
+            completedValid.add(item.id);
+            out.push({ ...item, text: checked.text, complete: true });
+          } else {
+            const preview = mask.restorePreview(item.text, item.complete);
+            if (preview) out.push({ ...item, text: preview, complete: false });
+          }
         }
         return out;
       };

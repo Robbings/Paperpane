@@ -659,7 +659,7 @@ export class TranslationSession {
       if (this.saveFailed) throw new Error('译文未能保存，请保持此页打开后重试保存。');
       this.retrying.clear();
       const errors = new Set(result.errors);
-      if (contentExhausted) errors.add('部分句子未译出，已保留已有译文。');
+      if (contentExhausted) errors.add('部分译文未完成，已保留收到的内容。');
       this.run.error = errors.size ? [...errors].join(' ') : undefined;
       this.run.phase =
         this.pauseRequested || this.abort.signal.aborted
@@ -774,6 +774,9 @@ export class TranslationSession {
           let completedAny = false;
           for (const value of output.sentences) {
             if (!a.sentenceIds.includes(value.id)) continue;
+            // Keep the previous readable draft while a retry is still streaming.
+            const previous = run.outputs[value.id];
+            if (!value.complete && previous?.error && previous.text) continue;
             const entry: SentenceTranslation = {
               engine: savedEngineKey(run.profile),
               text: value.text,

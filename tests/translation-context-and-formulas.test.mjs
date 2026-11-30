@@ -270,6 +270,10 @@ test('explicit LaTeX and links are restored while unmarked PDF formulas stay who
   assert.equal(p1.restoreComplete('我们优化 {v0}（缺少后两个占位符）。').ok, false);
   assert.equal(p1.restoreComplete('我们优化 {v0} {v1} {v2} {v9}。').ok, false);
   assert.equal(p1.restoreComplete('我们优化 {v0} {v0} {v1} {v2}。').ok, false);
+  const draft = p1.restorePreview('我们优化 {v0}，见 ${v9}$，DOI {v', true);
+  assert.match(draft, /公式或链接待核对/);
+  assert.match(draft, /\$L\(/);
+  assert.doesNotMatch(draft, /\{v/);
 });
 
 test('incremental NDJSON decoder matches full decoder on 1-char streaming, repairs unescaped LaTeX backslashes, and accepts JSON arrays', () => {
@@ -310,7 +314,7 @@ test('incremental NDJSON decoder matches full decoder on 1-char streaming, repai
   assert.equal(arr.get('s2').text, '数组二');
 });
 
-test('a missing math placeholder retries one sentence with protection and never publishes its broken draft', async () => {
+test('a missing math placeholder shows a marked draft before a protected single-sentence retry', async () => {
   const calls = [];
   globalThis.__mockTranslate = async (_conn, req) => {
     calls.push({ system: req.system, text: req.text });
@@ -337,6 +341,7 @@ test('a missing math placeholder retries one sentence with protection and never 
   const s1 = sentence('s1', 'First plain sentence.');
   const s2 = sentence('s2', 'Converges when $x = 1$.');
   const results = new Map();
+  const drafts = [];
 
   // Round 0: batch fails with content error because s2 dropped {v0}, while s1 completed cleanly
   await assert.rejects(
@@ -345,8 +350,8 @@ test('a missing math placeholder retries one sentence with protection and never 
         { sentences: [s1, s2], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'u1', retryRound: 0 },
         async (out) => {
           for (const item of out.sentences) {
-            assert.notEqual(item.id, 's2', 'no unverified math preview should be emitted');
             if (item.complete) results.set(item.id, item.text);
+            else if (item.id === 's2') drafts.push(item.text);
           }
         },
       ),
@@ -354,14 +359,16 @@ test('a missing math placeholder retries one sentence with protection and never 
   );
   assert.equal(results.get('s1'), '第一句译文');
   assert.equal(results.has('s2'), false, 'corrupted placeholder sentence must not be marked complete');
+  assert.equal(drafts[0], '这是缺少公式的');
+  assert.equal(drafts.at(-1), '这是缺少公式的译文 〔公式或链接待核对〕');
 
   // The simpler plain-Markdown request still carries the same protected formula.
   await engine.translate(
     { sentences: [s2], context: '', language: 'zh-CN', signal: new AbortController().signal, sessionId: 'u1', retryRound: 1 },
     async (out) => {
       for (const item of out.sentences) {
-        assert.ok(item.complete);
-        results.set(item.id, item.text);
+        assert.doesNotMatch(item.text, /\{v/);
+        if (item.complete) results.set(item.id, item.text);
       }
     },
   );

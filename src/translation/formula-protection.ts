@@ -26,9 +26,12 @@ export interface ProtectedSentence {
   masked: string;
   hasPlaceholders: boolean;
   count: number;
+  restorePreview(translated: string, invalid?: boolean): string;
   /** Strict replacement & integrity verification once a sentence finishes. */
   restoreComplete(translated: string): { ok: true; text: string } | { ok: false };
 }
+
+const reviewLabel = '〔公式或链接待核对〕';
 
 export function protectLlmSentence(source: string): ProtectedSentence {
   const spans: string[] = [];
@@ -68,6 +71,7 @@ export function protectLlmSentence(source: string): ProtectedSentence {
       masked: source,
       hasPlaceholders: false,
       count: 0,
+      restorePreview: (s) => s,
       restoreComplete: (s) => ({ ok: true, text: s }),
     };
   }
@@ -78,8 +82,9 @@ export function protectLlmSentence(source: string): ProtectedSentence {
     'g',
   );
   const strayPattern = new RegExp(String.raw`[\{｛⟦\[]\s*` + tag + String.raw`\d+\s*[\}｝⟧\]]`);
+  const trailingToken = new RegExp(String.raw`\$?[\\]?[\{｛⟦\[]\s*` + tag + String.raw`\d*\s*$`);
 
-  const replaceTokens = (input: string) => {
+  const replaceTokens = (input: string, preview = false) => {
     const counts = new Map<number, number>();
     let unknownIndex = false;
     const text = input.replace(
@@ -89,9 +94,11 @@ export function protectLlmSentence(source: string): ProtectedSentence {
         const entry = spans[index];
         if (!entry) {
           unknownIndex = true;
-          return full;
+          return preview ? reviewLabel : full;
         }
-        counts.set(index, (counts.get(index) ?? 0) + 1);
+        const seen = (counts.get(index) ?? 0) + 1;
+        counts.set(index, seen);
+        if (preview && seen > 1) return '';
         // The restored formula already has its own delimiters; links never need math delimiters.
         if (leadDollar && trailDollar) return entry;
         return (leadDollar ?? '') + entry + (trailDollar ?? '');
@@ -104,9 +111,15 @@ export function protectLlmSentence(source: string): ProtectedSentence {
     masked,
     hasPlaceholders: true,
     count: spans.length,
+    restorePreview(translated: string, invalid = false) {
+      const { text } = replaceTokens(translated.replace(trailingToken, ''), true);
+      const preview = text.trim();
+      if (!preview.replaceAll(reviewLabel, '').trim()) return '';
+      return invalid && !preview.includes(reviewLabel) ? `${preview} ${reviewLabel}` : preview;
+    },
     restoreComplete(translated: string) {
       const { text, counts, unknownIndex } = replaceTokens(translated);
-      if (unknownIndex || strayPattern.test(text)) return { ok: false };
+      if (unknownIndex || strayPattern.test(text) || trailingToken.test(translated)) return { ok: false };
       for (let i = 0; i < spans.length; i++) {
         if (counts.get(i) !== 1) return { ok: false };
       }

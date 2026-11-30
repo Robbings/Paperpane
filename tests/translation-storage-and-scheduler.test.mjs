@@ -227,6 +227,45 @@ test('malformed batches reach single-sentence retries and only failed sentences 
   }
 });
 
+test('formula drafts are held during retries, replaced on success and kept on failure', async () => {
+  const store = new TranslationStore();
+  const ref = { documentId: 'formula-drafts-doc', fileVersion: 'v1' };
+  await seedDocument(store, ref);
+  const session = new TranslationSession(ref, async () => makePaper(ref, 2), () => {});
+  const preview = '正文先显示 〔公式或链接待核对〕';
+  globalThis.__translateImpl = async ({ sentences, retryRound }, onOutput) => {
+    if (!retryRound) {
+      await onOutput({
+        raw: '',
+        sentences: sentences.map(({ id }) => ({ id, text: preview, complete: false })),
+      });
+      assert.equal(session.output('s0').text, preview);
+    } else {
+      const id = sentences[0].id;
+      await onOutput({ raw: '', sentences: [{ id, text: '较短的重试输出', complete: false }] });
+      assert.equal(session.output(id).text, preview);
+      if (id === 's1') {
+        await onOutput({ raw: '', sentences: [{ id, text: '正文与 $x = 1$ 已恢复', complete: true }] });
+        return;
+      }
+    }
+    throw new TranslationError('missing placeholder', true, false, 0, 'content');
+  };
+  try {
+    await session.load();
+    await session.start('zh-CN');
+    const saved = await store.latest(ref);
+    assert.equal(saved.phase, 'failed');
+    assert.equal(saved.outputs.s0.state, 'failed');
+    assert.equal(saved.outputs.s0.text, preview);
+    assert.equal(saved.outputs.s1.state, 'done');
+    assert.equal(saved.outputs.s1.text, '正文与 $x = 1$ 已恢复');
+  } finally {
+    await session.dispose();
+    await store.close();
+  }
+});
+
 test('validated LLM batches can be reused across documents but a new context or explicit retranslation uses the model', async () => {
   const store = new TranslationStore();
   const sessions = [];
