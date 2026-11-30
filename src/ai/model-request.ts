@@ -28,4 +28,7 @@ export interface TranslationModelRequest {
   sessionId: string;
   onText: (delta: string) => Promise<void>;
   onDiagnostics?: (value: TranslationDiagnostics) => void;
+  minIntervalMs?: number;
+  estimatedTokens?: number;
+  tpmLimit?: number;
 }

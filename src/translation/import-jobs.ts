@@ -1,8 +1,17 @@
 import { PaperDatabase, importJobKey } from '@/data/database';
 import type { DocumentRef } from '@/contracts/document';
 
+export interface TranslationBackgroundJob extends DocumentRef {
+  retry?: boolean;
+  background?: boolean;
+  language?: string;
+  page?: number;
+  onlyIds?: string[];
+  engineOverride?: string;
+}
+
 export class ImportTranslationJobs extends PaperDatabase {
-  async pending(): Promise<(DocumentRef & {retry?:boolean})[]> {
+  async pending(): Promise<TranslationBackgroundJob[]> {
     const db = await this.open();
     const r = db
       .transaction('meta')
@@ -13,11 +22,21 @@ export class ImportTranslationJobs extends PaperDatabase {
       r.onerror = () => no(r.error);
     });
   }
-  async retry(ref: DocumentRef) {
-    const db=await this.open(), tx=db.transaction('meta','readwrite');
-    tx.objectStore('meta').put({key:importJobKey(ref),value:{documentId:ref.documentId,fileVersion:ref.fileVersion,retry:true}});
-    return new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error);});
+
+  async enqueue(job: TranslationBackgroundJob) {
+    const db = await this.open(),
+      tx = db.transaction('meta', 'readwrite');
+    tx.objectStore('meta').put({ key: importJobKey(job), value: structuredClone(job) });
+    return new Promise<void>((ok, no) => {
+      tx.oncomplete = () => ok();
+      tx.onabort = () => no(tx.error);
+    });
   }
+
+  async retry(ref: DocumentRef) {
+    return this.enqueue({ documentId: ref.documentId, fileVersion: ref.fileVersion, retry: true });
+  }
+
   async remove(ref: DocumentRef) {
     const db = await this.open();
     const tx = db.transaction('meta', 'readwrite');

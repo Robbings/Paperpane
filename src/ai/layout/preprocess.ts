@@ -3,7 +3,6 @@ import type { PdfjsReader } from '@/document/reader/pdfjs-reader';
 import type { DocumentRef } from '@/contracts/document';
 import type { Preferences } from '@/ui/settings/types';
 import { ModelSettingsStore } from '@/data/model-settings';
-import { toast } from '@/ui/components';
 import { ElementStore } from './store';
 import { readLayoutPage, pageElements } from './detection';
 import { expandBox } from './geometry';
@@ -104,8 +103,8 @@ export function useFormulaPreprocessing(reader: PdfjsReader, ref: DocumentRef, p
       catch { return; }
       signal.throwIfAborted();
       await preprocessFormulas(reader, ref, p.formulaPreprocessLimit, signal);
-    }).catch(e => {
-      if (!controller.signal.aborted && e?.name !== 'AbortError') toast.show({ tone: 'error', duration: 4000, message: '公式预处理未完成，可点击复制单独识别。' });
+    }).catch(() => {
+      // Preprocessing only warms the formula cache. Manual copy reports its own errors.
     });
     return () => controller.abort();
   }, [reader, ref.documentId, ref.fileVersion, ready, p.elementDetection, p.detectFormulas, p.formulaPreprocess, p.formulaPreprocessLimit, p.formulaCopyMode, configRevision]);

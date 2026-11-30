@@ -121,6 +121,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -140,6 +141,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -287,6 +289,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -306,6 +309,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -345,6 +349,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -1313,6 +1318,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -2096,6 +2102,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -2368,6 +2375,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -2536,6 +2544,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -3295,6 +3304,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "low",
           "high",
           "max"
@@ -4060,6 +4070,7 @@
       "reasoning": {
         "kind": "effort",
         "values": [
+          "off",
           "high",
           "max"
         ]

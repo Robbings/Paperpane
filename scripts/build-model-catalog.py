@@ -26,7 +26,10 @@ for provider,protocol in [('openai','openai-responses'),('anthropic','anthropic'
   c=d.get('capabilities',{});r=c.get('reasoning',{});limit=d.get('limit',{})
   reason={'kind':'unknown'}
   if r.get('supported') is False:reason={'kind':'none'}
-  elif r.get('effort'):reason={'kind':'effort','values':r['effort']}
+  elif r.get('effort'):
+   vals=list(r['effort'])
+   if r.get('toggle') and 'off' not in vals and 'none' not in vals:vals=['off']+vals
+   reason={'kind':'effort','values':vals}
   elif r.get('budget') and r['budget'].get('max'):
    lo=r['budget'].get('min',0);hi=r['budget']['max'];reason={'kind':'budget','minTokens':lo,'maxTokens':hi,'presets':sorted(set([lo,hi]+[x for x in [1024,4096,8192] if lo<=x<=hi]))}
   elif r.get('toggle'):reason={'kind':'toggle'}

@@ -54,7 +54,7 @@ export async function streamModel(
         instructions: input.system,
         ...(input.outputSchema ? {text:{format:{type:'json_schema',strict:true,...input.outputSchema}}}:{}),
         max_output_tokens: max,
-        ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId),
+        ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId,base),
         input: input.messages.map((m) => ({
           role: m.role,
           content: [
@@ -78,7 +78,7 @@ export async function streamModel(
         stream: true,
         ...(input.outputSchema ? {response_format:{type:'json_schema',json_schema:{strict:true,...input.outputSchema}}}:{}),
         ...chatRequestOptions(c.endpoint.presetId, max, input.sessionId),
-        ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId),
+        ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId,base),
         messages: [
           { role: "system", content: input.system },
           ...input.messages.map((m) => ({
@@ -105,8 +105,8 @@ export async function streamModel(
         stream: true,
         max_tokens: max,
         system: input.system,
-        ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId),
-        ...((input.outputSchema || (c.model.reasoning.kind==='effort'&&effort)) ? {output_config:{...(c.model.reasoning.kind==='effort'&&effort?{effort}:{}),...(input.outputSchema?{format:{type:'json_schema',schema:input.outputSchema.schema}}:{})}}:{}),
+        ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId,base),
+        ...((input.outputSchema || (c.model.reasoning.kind==='effort'&&effort&&effort!=='off'&&effort!=='none')) ? {output_config:{...(c.model.reasoning.kind==='effort'&&effort&&effort!=='off'&&effort!=='none'?{effort}:{}),...(input.outputSchema?{format:{type:'json_schema',schema:input.outputSchema.schema}}:{})}}:{}),
         messages: input.messages.map((m) => ({
           role: m.role,
           content: [
@@ -131,7 +131,7 @@ export async function streamModel(
         generationConfig: {
           ...(input.outputSchema?{responseFormat:{text:{mimeType:'APPLICATION_JSON',schema:input.outputSchema.schema}}}:{}),
           maxOutputTokens: max,
-          ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId),
+          ...reasoningBody(protocol,c.model,effort,c.endpoint.presetId,base),
         },
         contents: input.messages.map((m) => ({
           role: m.role === "assistant" ? "model" : "user",
