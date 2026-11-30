@@ -4,10 +4,10 @@ import type { ExtractedPaper, TranslationSentence, SourceSpan } from '@/contract
 export interface TextPage { view: readonly number[]; getTextContent(): Promise<{ items: unknown[]; styles: Record<string, { ascent?: number; descent?: number; fontFamily?: string; vertical?: boolean }> }> }
 export interface TextDocument { numPages: number; getPage(n: number): Promise<TextPage> }
 interface Item { str: string; width: number; height: number; transform: number[]; fontName: string; dir: string }
-interface Piece { text: string; rect: PdfRect; size: number; math: boolean }
+interface Piece { text: string; rect: PdfRect; rowY: number; size: number; math: boolean }
 interface Line { pieces: Piece[]; text: string; x: number; y: number; right: number; size: number; pageIndex: number; column: number; kind: TranslationSentence['kind']; skip: boolean }
 interface Block { lines: Line[]; kind: TranslationSentence['kind']; id: string }
-export const EXTRACTION_VERSION = 'layout-sentences-2';
+export const EXTRACTION_VERSION = 'layout-sentences-3';
 const median = (a: number[]) => [...a].sort((x,y)=>x-y)[Math.floor(a.length/2)] ?? 10;
 const endsSentence = (s: string) => /[.!?。！？][”’"')\]]*$/.test(s.trim());
 const isAbbreviation = (s: string) => /(?:\b(?:Fig|Figs|Eq|Eqs|Sect|Sec|Table|Dr|Prof|Mr|Mrs|vs|al|approx|cf)\.|\b[eig]\.[eg]\.|\b[A-Z]\.)\s*$/i.test(s);
@@ -41,19 +41,39 @@ function linesFrom(items: Item[], page: TextPage, styles: Awaited<ReturnType<Tex
   const pieces=items.filter(x=>x.str?.trim() && x.width>0 && Number.isFinite(x.transform?.[4])).map(x=>{
     const size=Math.hypot(x.transform[2]!,x.transform[3]!)||x.height||10;
     const style=styles[x.fontName]; const descent=style?.descent ?? -.2;
-    return {text:x.str,rect:{x:x.transform[4]!-page.view[0]!,y:x.transform[5]!-page.view[1]!+descent*size,width:x.width,height:size},size,math:/Symbol|Math|CMSY|CMMI|CMEX/i.test(style?.fontFamily??'') || /[∑∫√≠∈∼≤≥]/.test(x.str)};
-  }).sort((a,b)=>b.rect.y-a.rect.y||a.rect.x-b.rect.x);
+    const y=x.transform[5]!-page.view[1]!+descent*size;
+    return {text:x.str,rect:{x:x.transform[4]!-page.view[0]!,y,width:x.width,height:size},rowY:y,size,math:/Symbol|Math|CMSY|CMMI|CMEX/i.test(style?.fontFamily??'') || /[∑∫√≠∈∼≤≥]/.test(x.str)};
+  });
+  // An inline radical can be raised into the preceding row. Use its PDF text neighbors
+  // to recover the baseline while keeping the actual glyph rectangle for selection.
+  for (const [i, piece] of pieces.entries()) {
+    if (piece.text.trim() !== '√') continue;
+    const before = pieces[i - 1], after = pieces[i + 1];
+    if (!before || !after) continue;
+    const leftGap = piece.rect.x - before.rect.x - before.rect.width;
+    const rightGap = after.rect.x - piece.rect.x - piece.rect.width;
+    const lift = piece.rowY - after.rowY;
+    if (Math.abs(before.rowY - after.rowY) < piece.size * .36 &&
+        Math.abs(leftGap) < piece.size && Math.abs(rightGap) < piece.size &&
+        lift > 0 && lift < piece.size) {
+      piece.rowY = after.rowY;
+    }
+  }
+  pieces.sort((a,b)=>b.rowY-a.rowY||a.rect.x-b.rect.x);
   const width=page.view[2]!-page.view[0]!;
   const long=pieces.filter(p=>p.text.length>20&&p.rect.width>70);
   const scores=Array.from({length:101},(_,i)=>width*(.2+i*.005)).map(x=>({x,left:long.filter(p=>p.rect.x<x&&p.rect.x+p.rect.width<x+2).length,right:long.filter(p=>p.rect.x>=x-2).length,cross:long.filter(p=>p.rect.x<x-2&&p.rect.x+p.rect.width>x+2).length})).filter(g=>g.left>=5&&g.right>=5);
   const best=Math.max(...scores.map(g=>g.left+g.right-3*g.cross));
-  const winning=scores.filter(g=>g.left+g.right-3*g.cross===best);const gutter=winning.length?median(winning.map(g=>g.x)):undefined;
+  // Inline math fragments can put long text pieces on both sides of a single column.
+  // A candidate must still have positive support after penalizing text that crosses it.
+  const winning=scores.filter(g=>g.left+g.right-3*g.cross===best);
+  const gutter=best>0 ? median(winning.map(g=>g.x)) : undefined;
   const rows: Piece[][]=[];
-  for(const p of pieces) {const row=rows.find(r=>Math.abs(r[0]!.rect.y-p.rect.y)<Math.min(p.size,r[0]!.size)*.36);if(row)row.push(p);else rows.push([p]);}
+  for(const p of pieces) {const row=rows.find(r=>Math.abs(r[0]!.rowY-p.rowY)<Math.min(p.size,r[0]!.size)*.36);if(row)row.push(p);else rows.push([p]);}
   // Attach superscripts/subscripts to the nearby baseline before ordering by x.
   const typical=median(pieces.filter(p=>p.text.length>20).map(p=>p.size));
   for(let i=rows.length-1;i>=0;i--){const row=rows[i]!;if(median(row.map(p=>p.size))>=typical*.83||row.map(p=>p.text).join('').length>24)continue;
-    const y=median(row.map(p=>p.rect.y));const target=rows.filter(r=>r!==row&&median(r.map(p=>p.size))>=typical*.9&&Math.abs(median(r.map(p=>p.rect.y))-y)<typical*.9).sort((a,b)=>Math.abs(median(a.map(p=>p.rect.y))-y)-Math.abs(median(b.map(p=>p.rect.y))-y))[0];
+    const y=median(row.map(p=>p.rowY));const target=rows.filter(r=>r!==row&&median(r.map(p=>p.size))>=typical*.9&&Math.abs(median(r.map(p=>p.rowY))-y)<typical*.9).sort((a,b)=>Math.abs(median(a.map(p=>p.rowY))-y)-Math.abs(median(b.map(p=>p.rowY))-y))[0];
     if(target){target.push(...row);rows.splice(i,1);}
   }
   const lines:Line[]=[];
@@ -61,8 +81,22 @@ function linesFrom(items: Item[], page: TextPage, styles: Awaited<ReturnType<Tex
     row.sort((a,b)=>a.rect.x-b.rect.x);let group:Piece[]=[];
     const flush=()=>{if(!group.length)return; const x=group[0]!.rect.x;const right=Math.max(...group.map(p=>p.rect.x+p.rect.width));
       let text='';let prev:Piece|undefined;for(const p of group){if(prev&&p.rect.x-prev.rect.x-prev.rect.width>p.size*.12)text+=' ';text+=p.text;prev=p;}
-      lines.push({pieces:group,text,x,y:median(group.map(p=>p.rect.y)),right,size:median(group.map(p=>p.size)),pageIndex,column:gutter===undefined?0:x>=gutter-2?1:right>gutter+2?2:0,kind:'text',skip:false});group=[];};
-    for(const p of row){const prev=group.at(-1);if(prev && ((gutter!==undefined&&prev.rect.x<gutter&&prev.rect.x+prev.rect.width<gutter+2&&p.rect.x>=gutter-2)||p.rect.x-prev.rect.x-prev.rect.width>Math.max(20,p.size*2.2)))flush();group.push(p);}flush();
+      // A line of prose can contain more scripts than baseline glyph runs.
+      const maxSize = Math.max(...group.map(p=>p.size));
+      const baseline = group.filter(p=>p.size>=maxSize*.9);
+      lines.push({pieces:group,text,x,y:median(baseline.map(p=>p.rowY)),right,size:median(baseline.map(p=>p.size)),pageIndex,column:gutter===undefined?0:x>=gutter-2?1:right>gutter+2?2:0,kind:'text',skip:false});group=[];};
+    for (const p of row) {
+      const prev = group.at(-1);
+      if (prev) {
+        const previousRight = prev.rect.x + prev.rect.width;
+        const gap = p.rect.x - previousRight;
+        const crossesGutter = gutter !== undefined && prev.rect.x < gutter &&
+          previousRight < gutter + 2 && p.rect.x >= gutter - 2 && gap > p.size * .8;
+        if (crossesGutter || gap > Math.max(20, p.size * 2.2)) flush();
+      }
+      group.push(p);
+    }
+    flush();
   }
   return lines.sort((a,b)=>b.y-a.y||a.x-b.x);
 }
@@ -109,7 +143,9 @@ export async function extractPaper(pdf: TextDocument, ref: DocumentRef, signal?:
       const sameColumn=prev?.column===l.column;
       const gap=prev?prev.y-l.y:Infinity;
       if(l.kind==='figure')caption=true;
-      else if(caption && sameColumn && gap<l.size*1.75 && l.size<body*.99)l.kind='figure';else caption=false;
+      else if(caption && sameColumn && gap<l.size*1.75 && (
+        l.size<body*.99 || (prev && l.kind==='text' && !endsSentence(prev.text) && /^[a-z]/.test(l.text))
+      ))l.kind='figure';else caption=false;
       const paragraphStart=!prev||l.kind!==prev.kind||!sameColumn||gap>l.size*1.85||gap<0||(l.x-prev.x>l.size*.65&&endsSentence(prev.text))||(l.kind==='heading'&&gap>l.size*1.8);
       if(!current||paragraphStart){current={lines:[],kind:l.kind,id:`p${p}-b${blocks.length}`};blocks.push(current);}
       current.lines.push(l);prev=l;
