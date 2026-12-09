@@ -8,6 +8,10 @@
 /* Canonical business annotations are changed only through the controlled UI. */
 .pp-pdf-surface .annotationEditorLayer, .pp-pdf-surface .highlightEditor { pointer-events: none !important; }
 
+/* Auto-highlight on touch screens: a finger or pen on text draws a selection like a highlighter instead of panning
+   (touch-action covers both), while two fingers still pinch-zoom or pan the page natively. Blank page areas pan natively. */
+.pp-pdf-surface[data-pp-tool='auto-highlight'] .textLayer span { touch-action: pinch-zoom; }
+
 /* Runtime SVG counterpart of the existing UI LocateFlash, without its rectangular background. */
 .pp-pdf-locate-feedback {
   position: absolute;
