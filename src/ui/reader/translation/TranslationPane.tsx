@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Icon, IconButton, Popover, ProgressBar, ScrollArea, Segmented, Select, Tooltip } from '@/ui/components';
+import { Fragment, useEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { Button, Icon, IconButton, Menu, Popover, ProgressBar, ScrollArea, Segmented, Select, Tooltip, type MenuEntry } from '@/ui/components';
 import { useTranslationDock } from './dock';
 import type { TranslationEngineView, TranslationMode, TranslationPageView, TranslationSentenceView, TranslationTaskView } from './types';
 import './translation.css';
@@ -19,6 +19,14 @@ interface TranslationPaneProps {
   onHover: (id: string | null) => void;
   /** Clicked: show the original in the paper. */
   onLocate: (id: string) => void;
+  /**
+   * A sentence's menu, opened by right-click or by holding a finger or pen on it; each item is offered when its
+   * callback is given. Highlight its original in the paper; quote it into the discussion and open it; translate it
+   * alone (again when it has a translation), not offered for formulas and disabled while a task runs.
+   */
+  onHighlightSentence?: (id: string) => void;
+  onAskSentence?: (id: string) => void;
+  onTranslateSentence?: (id: string) => void;
   task: TranslationTaskView;
   onTranslatePage: (pageIndex: number) => void;
   onTranslateAll: () => void;
@@ -39,6 +47,8 @@ interface TranslationPaneProps {
 }
 
 const taskIdle = (task: TranslationTaskView) => task.phase !== 'running' && task.phase !== 'pausing';
+/** How long a finger or pen rests on a sentence to open its menu; just under the browser's own long press. */
+const HOLD_MS = 450;
 /** Task details stay in an opt-in popover, never between the reader and its text. */
 function TaskStatus({ task, pages, engine, onEngine, onTranslateAll, onPause, onResume }: Pick<TranslationPaneProps, 'task' | 'pages' | 'engine' | 'onEngine' | 'onTranslateAll' | 'onPause' | 'onResume'>) {
   const [open, setOpen] = useState(false);
@@ -93,6 +103,42 @@ export function TranslationPane(props: TranslationPaneProps) {
   const { pages, mode, activeId } = props;
   const viewport = useRef<HTMLDivElement>(null);
   const dock = useTranslationDock();
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  /** A finger or pen resting on a sentence, until it moves, lifts or has held long enough. */
+  const hold = useRef<{ id: string; pointerId: number; x: number; y: number; timer: number } | null>(null);
+  /** The sentence whose menu a hold opened: its click and the browser's own menu that follow are not acted on. */
+  const held = useRef<string | null>(null);
+  const offersMenu = !!(props.onHighlightSentence || props.onAskSentence || props.onTranslateSentence);
+  const endHold = () => { if (hold.current) window.clearTimeout(hold.current.timer); hold.current = null; };
+  useEffect(() => {
+    const box = viewport.current;
+    // A new gesture: whatever followed the last hold is over.
+    const fresh = () => { held.current = null; };
+    // While a finger or pen holds a sentence for its menu, the browser does not select a word under it.
+    const refuse = (event: Event) => { if (hold.current || held.current) event.preventDefault(); };
+    window.addEventListener('pointerdown', fresh, true);
+    box?.addEventListener('selectstart', refuse);
+    return () => { endHold(); window.removeEventListener('pointerdown', fresh, true); box?.removeEventListener('selectstart', refuse); };
+  }, []);
+  // The menu stays put in the window, so it closes when the text under it scrolls away.
+  useEffect(() => {
+    const box = viewport.current;
+    if (!menu || !box) return;
+    const close = () => setMenu(null);
+    box.addEventListener('scroll', close, { passive: true });
+    return () => box.removeEventListener('scroll', close);
+  }, [menu]);
+  const menuEntries = (s: TranslationSentenceView): MenuEntry[] => {
+    const entries: MenuEntry[] = [];
+    if (props.onHighlightSentence) entries.push({ id: 'highlight', label: '高亮此句', icon: 'marker' });
+    if (props.onAskSentence) entries.push({ id: 'ask', label: '添加到问答', icon: 'ask' });
+    if (props.onTranslateSentence && s.kind !== 'formula') entries.push({
+      id: 'translate', icon: 'translate', disabled: !taskIdle(props.task) || s.state === 'streaming',
+      label: s.state === 'done' ? '重新翻译此句' : s.state === 'failed' || s.state === 'partial' ? '重试此句' : '仅翻译此句',
+    });
+    return entries;
+  };
+  const menuSentence = menu && pages.flatMap(page => page.sentences).find(s => s.id === menu.id);
 
   // Scroll a requested sentence into view (a jump from the paper, or following the reading).
   useEffect(() => {
@@ -115,10 +161,40 @@ export function TranslationPane(props: TranslationPaneProps) {
   const sentence = (s: TranslationSentenceView): ReactNode => {
     const shared = {
       'data-sentence': s.id,
-      'data-active': activeId === s.id ? 'true' : undefined,
+      'data-active': activeId === s.id || menu?.id === s.id ? 'true' : undefined,
       onPointerEnter: () => props.onHover(s.id),
       onPointerLeave: () => props.onHover(null),
-      onClick: () => props.onLocate(s.id),
+      onClick: () => {
+        if (held.current === s.id) { held.current = null; return; }
+        props.onLocate(s.id);
+      },
+      ...(offersMenu && {
+        onPointerDown: (event: PointerEvent) => {
+          endHold();
+          if ((event.pointerType !== 'touch' && event.pointerType !== 'pen') || !event.isPrimary) return;
+          const { clientX: x, clientY: y, pointerId } = event;
+          hold.current = { id: s.id, pointerId, x, y, timer: window.setTimeout(() => {
+            hold.current = null; held.current = s.id;
+            // A word the browser began to select under the finger would stay selected under the menu.
+            window.getSelection()?.removeAllRanges();
+            setMenu({ id: s.id, x, y });
+          }, HOLD_MS) };
+        },
+        onPointerMove: (event: PointerEvent) => {
+          const pending = hold.current;
+          if (pending?.pointerId === event.pointerId && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 8) endHold();
+        },
+        onPointerUp: endHold,
+        onPointerCancel: endHold,
+        onContextMenu: (event: MouseEvent) => {
+          event.preventDefault();
+          if (held.current === s.id) return; // the browser's long press, after the hold already opened the menu
+          endHold();
+          // From the keyboard there is no pointer position: open under the sentence.
+          const box = event.currentTarget.getBoundingClientRect();
+          setMenu(event.clientX || event.clientY ? { id: s.id, x: event.clientX, y: event.clientY } : { id: s.id, x: box.left, y: box.bottom });
+        },
+      }),
     };
     if (s.kind === 'formula') {
       return (
@@ -259,6 +335,19 @@ export function TranslationPane(props: TranslationPaneProps) {
           ))}
         </div>
       </ScrollArea>
+      {menu && menuSentence && (
+        <Menu
+          label="这一句的操作"
+          entries={menuEntries(menuSentence)}
+          anchor={{ x: menu.x, y: menu.y }}
+          onClose={() => setMenu(null)}
+          onSelect={(entry) => {
+            if (entry === 'highlight') props.onHighlightSentence?.(menu.id);
+            else if (entry === 'ask') props.onAskSentence?.(menu.id);
+            else if (entry === 'translate') props.onTranslateSentence?.(menu.id);
+          }}
+        />
+      )}
     </section>
   );
 }
