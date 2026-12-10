@@ -7,7 +7,7 @@ import type { BrowserPdfSource } from '@/document/browser-pdf';
 import { createDocumentService } from '@/document/service';
 import { PdfjsReader } from '@/document/reader/pdfjs-reader';
 import type { Annotation, HighlightColor } from '@/contracts/annotations';
-import type { DocumentAnchor } from '@/contracts/document';
+import type { DocumentAnchor, SelectionSnapshot } from '@/contracts/document';
 import type { StoredDocument } from '@/data/database';
 import type { TranslationSession } from '@/translation/session';
 import { readingPersistence } from './reading-persistence';
@@ -279,6 +279,24 @@ export class ReaderController {
       return result.value.id;
     });
     this.creations.set(id, promise); return promise;
+  }
+  /**
+   * Highlights a passage known by its place in the paper rather than by a selection, such as a sentence of the
+   * translation. A text annotation already on exactly that place is reused (and highlighted) instead of doubled.
+   */
+  async highlightPassage(passage: SelectionSnapshot, color = this.lastColor): Promise<string | null> {
+    const annotations = this.annotations, epoch = this.epoch;
+    if (!annotations) { this.report('批注存储尚未就绪'); return null; }
+    const pages = passage.anchor.pages.map(page => ({ ...page, rects: page.rects.filter(r => r.width > 0 && r.height > 0) })).filter(page => page.rects.length);
+    if (!pages.length) { this.report('这一句没有可高亮的原文位置。'); return null; }
+    const anchor = { ...passage.anchor, pages }, place = JSON.stringify(pages);
+    const same = annotations.getSnapshot().data.items.find(row => !row.deletedAt && row.kind !== 'page-comment' && row.anchor.documentId === anchor.documentId && row.anchor.fileVersion === anchor.fileVersion && JSON.stringify(row.anchor.pages) === place);
+    if (same) { if (same.kind !== 'highlight') annotations.edit(same.id, { kind: 'highlight', color }); return same.id; }
+    const result = await annotations.create({ kind: 'highlight', selection: { anchor, text: passage.text }, color });
+    if (!result.ok) { this.report(result.error.message); return null; }
+    if (this.disposed || epoch !== this.epoch) return null;
+    this.reader.setAnnotations(annotations.getSnapshot().data.items);
+    return result.value.id;
   }
   /**
    * Sets or removes a text annotation's highlight. Choosing the colour it already has, or null,

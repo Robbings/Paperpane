@@ -14,7 +14,9 @@ import { engineName, engineOptions, paperEngineValue } from '@/ui/settings/engin
 import { literalTranslation } from '@/translation/machine/text';
 import type { Preferences, SettingsView } from '@/ui/settings/types';
 import type { TranslationSentence } from '@/contracts/translation';
-export function useTranslation(owner:ReaderController|undefined,preferences:Preferences,settings:SettingsView,settingsReady:boolean,preferencesReady:boolean){
+import type { SelectionSnapshot } from '@/contracts/document';
+/** `ask` quotes a passage into the discussion, as the selection menu's 提问 does. */
+export function useTranslation(owner:ReaderController|undefined,preferences:Preferences,settings:SettingsView,settingsReady:boolean,preferencesReady:boolean,ask?:(passage:SelectionSnapshot)=>void){
   const [open,setOpen]=useState(false),[mode,setMode]=useState<TranslationMode>('translation'),[follow,setFollow]=useState(true);
   const [session,setSession]=useState<TranslationSession>(),[,render]=useState(0),[active,setActive]=useState<string|null>(null);
   const [reveal,setReveal]=useState<{id:string;key:number;smooth:boolean;flash:boolean}|null>(null);
@@ -22,6 +24,9 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
   const options=engineOptions(settings), value=override ?? paperEngineValue(settings), key=concreteKey(settings,value);
   const selectionWindow=useSelectionTranslation(owner,preferences,settings,settingsReady);
   const current=useRef({open,follow,active});current.current={open,follow,active};
+  // Whether the lit sentence was lit from the paper (pointer over it there) rather than from the pane.
+  const litByPaper=useRef(false);
+  const light=(id:string|null,fromPaper=false)=>{litByPaper.current=fromPaper&&id!==null;setActive(id);};
   const followGuard=useRef({suppressUntil:0,manualUntil:0});
   const document=owner?.reader.getSnapshot().data.document;const phase=owner?.reader.getSnapshot().data.phase;
   useEffect(()=>{
@@ -62,15 +67,25 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
     let pointer:{x:number;y:number}|undefined, lastFollow:string|undefined, intentUntil=0;
     const inPaper=(target:EventTarget|null)=>target instanceof Node&&scroller.contains(target);
     const find=(x:number,y:number)=>session.paper!.sentences.find(s=>rects(s).some(r=>x>=r.left&&x<=r.left+r.width&&y>=r.top&&y<=r.top+r.height));
+    // With the auto-highlight tool the paper is for marking: its sentences do not light up from the paper, so the
+    // tint never covers the text being marked. Sentences lit from the pane still show there, until marking starts.
+    const marking=()=>owner.reader.getSnapshot().data.tool==='auto-highlight';
     const onMove=(e:PointerEvent)=>{
       if(!current.current.open)return;const target=e.target as Element;
-      if(!target.closest?.('.pp-pdf-surface')){if(!target.closest?.('.pp-tr'))setActive(null);return;}
-      cancelAnimationFrame(hoverFrame);hoverFrame=requestAnimationFrame(()=>setActive(find(e.clientX,e.clientY)?.id??null));
+      if(!target.closest?.('.pp-pdf-surface')){if(!target.closest?.('.pp-tr'))light(null);return;}
+      cancelAnimationFrame(hoverFrame);
+      if(marking()){if(litByPaper.current)light(null);return;}
+      hoverFrame=requestAnimationFrame(()=>light(find(e.clientX,e.clientY)?.id??null,true));
     };
-    const down=(e:PointerEvent)=>{pointer={x:e.clientX,y:e.clientY};if(inPaper(e.target))intentUntil=Date.now()+2000;};
+    const down=(e:PointerEvent)=>{
+      pointer={x:e.clientX,y:e.clientY};
+      if(!inPaper(e.target))return;
+      intentUntil=Date.now()+2000;
+      if(marking()&&current.current.active){cancelAnimationFrame(hoverFrame);light(null);}
+    };
     const click=(e:MouseEvent)=>{
       if(!current.current.open||!pointer||Math.hypot(e.clientX-pointer.x,e.clientY-pointer.y)>4||!window.getSelection()?.isCollapsed||!(e.target as Element).closest?.('.pp-pdf-surface'))return;
-      const s=find(e.clientX,e.clientY);if(s){followGuard.current.suppressUntil=Date.now()+1200;setActive(s.id);setReveal({id:s.id,key:Date.now(),smooth:false,flash:true});}
+      const s=find(e.clientX,e.clientY);if(s){followGuard.current.suppressUntil=Date.now()+1200;if(!marking())light(s.id,true);setReveal({id:s.id,key:Date.now(),smooth:false,flash:true});}
     };
     const intent=(e:Event)=>{
       const target=e.target as Element;
@@ -164,7 +179,14 @@ export function useTranslation(owner:ReaderController|undefined,preferences:Pref
           const out=session.output(s.id);
           if (!out.text) return s.text;
           return out.engine?.startsWith('mt:') ? literalTranslation(s.text) : <TranslationMarkdown text={s.text} inferredMath={s.inferredMath}/>;
-        }} pages={pages} mode={mode} onMode={setMode} follow={follow} onFollow={setFollow} onClose={()=>{setOpen(false);setActive(null);}} activeId={active} onHover={setActive} onLocate={id=>{const s=sentences.find(x=>x.id===id);if(s){followGuard.current.suppressUntil=Date.now()+1500;setActive(id);void owner?.reader.locate(s.anchor);}}} reveal={reveal}
+        }} pages={pages} mode={mode} onMode={setMode} follow={follow} onFollow={setFollow} onClose={()=>{setOpen(false);light(null);}} activeId={active} onHover={id=>light(id)} onLocate={id=>{const s=sentences.find(x=>x.id===id);if(s){followGuard.current.suppressUntil=Date.now()+1500;light(id);void owner?.reader.locate(s.anchor);}}} reveal={reveal}
+        onHighlightSentence={id=>{
+          const s=sentences.find(x=>x.id===id);if(!s||!owner)return;
+          // Shown in the paper with its highlight menu, as a highlight made by selecting is.
+          void owner.highlightPassage({anchor:s.anchor,text:s.source}).then(annotation=>{if(annotation)void owner.reader.locate(s.anchor).then(()=>owner.reader.showAnnotation(annotation));});
+        }}
+        onAskSentence={ask&&(id=>{const s=sentences.find(x=>x.id===id);if(s)ask({anchor:s.anchor,text:s.source});})}
+        onTranslateSentence={id=>{const state=session.run?.outputs[id]?.state;start(undefined,state==='failed'||state==='partial',[id],state==='done'||state==='original');}}
         task={{saveFailed:session.saveFailed,completedSentences:progressRun?.requested.filter(id=>sentenceFinished(progressRun.outputs[id])).length,totalSentences:progressRun?.requested.length,phase:session.error?'failed':run?.phase??'idle',completedPages:pages.filter(p=>p.state==='done').length,totalPages:pageCount,current:session.retrying.size?`${session.activeRequests} 个请求进行中，${session.retrying.values().next().value}`:session.activeRequests?`${session.activeRequests} 个请求并发`:undefined,error:busy ? run?.error && '正在等待重试' : session.error ?? run?.error}}
         onTranslatePage={p=>start(p,session.needsRepeat(p))} onTranslateAll={()=>start()} onPause={()=>void session.pauseFromReader()} onResume={()=>session.failure?void session.retryLast():session.saveFailed?void session.retrySave():start(run?.scope?.page,true,run?.requested,false,run?.profile.language??preferences.translationLanguage)} onRetryPage={p=>start(p,true)} onRetranslatePage={page=>start(page,false,undefined,true)} onRetranslateAll={()=>start(undefined,false,undefined,true)}/>
     </div>;
