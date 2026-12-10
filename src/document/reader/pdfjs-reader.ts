@@ -20,7 +20,14 @@ GlobalWorkerOptions.workerSrc = workerUrl;
 // Generic sans-serif resolved differently in the host browser (about 6% wider),
 // shifting selection endpoints. Original PDF canvas fonts are untouched.
 TextLayer.fontFamilyMap.set('sans-serif', 'Arial, sans-serif');
+/** One finger or a pen drawing a selection over text while the auto-highlight tool is on. */
+type MarkerGesture = { pointerId: number; pen: boolean; node: Node; offset: number; startX: number; startY: number; x: number; y: number; moved: boolean; frame: number; clickCancelled: boolean };
 const empty = (): ReaderState => ({ sessionId: crypto.randomUUID(), document: null, phase: 'empty', pageCount: 0, position: { pageIndex: 0, offset: 0, zoom: 1, rotation: 0 }, selection: null, menuTarget: null, tool: 'select', search: {query: '', matchCase: false, wholeWord: false, status: 'idle', total: 0, current: 0}, textLayer: 'unknown', outline: [] });
+/** Same boundaries; a range left in a re-rendered (detached) text layer never matches. */
+function sameRange(a: Range, b: Range | undefined) {
+  try { return !!b && a.compareBoundaryPoints(Range.START_TO_START, b) === 0 && a.compareBoundaryPoints(Range.END_TO_END, b) === 0; } catch { return false; }
+}
+const touchLike = (pointerType: string) => pointerType === 'touch' || pointerType === 'pen';
 function freeze<T>(value: T): T { if (value && typeof value === 'object') { Object.freeze(value); Object.values(value).forEach(freeze); } return value; }
 
 /** One owner per mounted surface. No database writes or replacement UI here. */
@@ -46,6 +53,19 @@ export class PdfjsReader implements ReaderService, AnchorService {
   private disposed = false;
   private lastWheelTurn = 0;
   private pointerStart?: {x:number;y:number};
+  // Touch and pen text selection (long-press, then the browser's handles) never sends mouseup.
+  private lastPointerType = '';
+  /** Fingers in contact; a pen is tracked apart so that a resting palm never joins its stroke. */
+  private touches = new Set<number>();
+  private penId?: number;
+  private touchOwned = false;
+  private marker?: MarkerGesture;
+  /** Where a finger that drew with the marker lifted, until its touchend; the event too if it was a tap. */
+  private markerLift?: { x: number; y: number; tap?: PointerEvent };
+  private markerEnded = 0;
+  private touchSettle?: ReturnType<typeof setTimeout>;
+  private publishedRange?: Range;
+  private markerTouch?: AbortController;
   private observer: ResizeObserver;
   private lifecycle = new AbortController();
   private sessionLifecycle = new AbortController();
@@ -92,7 +112,12 @@ export class PdfjsReader implements ReaderService, AnchorService {
     this.eventBus.on('pagerendered', () => this.invalidate(true));
     // Paperpane owns the pen and menus; native editor mode stays NONE.
     const options = { signal: this.lifecycle.signal };
-    surface.addEventListener('pointerdown', event => { this.pointerStart={x:event.clientX,y:event.clientY}; }, options);
+    // Panning and pinch-zoom by touch, Ctrl+wheel and touchpad pinch stay the browser's own (see surface.css for the marker).
+    container.addEventListener('pointerdown', this.pointerDown, options);
+    window.addEventListener('pointermove', this.touchMove, options);
+    window.addEventListener('pointerup', this.touchEnd, options);
+    window.addEventListener('pointercancel', this.touchEnd, options);
+    document.addEventListener('selectionchange', this.nativeTouchSelection, options);
     surface.addEventListener('mouseup', this.captureSelection, { ...options, capture: true });
     surface.addEventListener('keyup', this.captureSelection, options);
     container.addEventListener('scroll', () => { this.invalidate(false); this.capturePosition(); }, { ...options, passive: true });
@@ -134,8 +159,53 @@ export class PdfjsReader implements ReaderService, AnchorService {
   };
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
-  private reset(state: ReaderState) { if (this.disposed) return; this.snapshot = freeze({mode:'live',state:'ready',data:state}); this.listeners.forEach(fn=>fn()); }
-  private publish(patch: Partial<ReaderState>) { if (this.disposed) return; this.snapshot = freeze({ mode: 'live', state: 'ready', data: { ...this.snapshot.data, ...patch } }); this.listeners.forEach(fn=>fn()); }
+  private reset(state: ReaderState) { if (this.disposed) return; this.snapshot = freeze({mode:'live',state:'ready',data:state}); this.syncTool(); this.listeners.forEach(fn=>fn()); }
+  private publish(patch: Partial<ReaderState>) { if (this.disposed) return; this.snapshot = freeze({ mode: 'live', state: 'ready', data: { ...this.snapshot.data, ...patch } }); this.syncTool(); this.listeners.forEach(fn=>fn()); }
+  /** Lets surface.css switch touch-action for the auto-highlight tool. */
+  private syncTool() {
+    const tool = this.snapshot.data.tool; if (this.surface.dataset.ppTool === tool) return;
+    this.surface.dataset.ppTool = tool;
+    this.markerTouch?.abort(); this.markerTouch = undefined;
+    if (tool !== 'auto-highlight') return;
+    // Non-passive touch listeners make touch scrolling wait for the main thread, so they exist only for this tool.
+    this.markerTouch = new AbortController();
+    const listen = { passive: false, signal: AbortSignal.any([this.lifecycle.signal, this.markerTouch.signal]) };
+    this.surface.addEventListener('touchstart', this.touchStart, listen);
+    this.surface.addEventListener('touchend', this.touchFinish, listen);
+    this.surface.addEventListener('selectstart', this.refuseNative, listen);
+    this.surface.addEventListener('contextmenu', this.refuseNative, listen);
+  }
+  /**
+   * A pen stroke owns the screen: cancelling its touchstart, and that of a palm resting meanwhile, stops the browser's
+   * long-press word selection, context menu, scrolling and compatibility mouse events. A finger keeps its touchstart,
+   * because the browser allows no pinch-zoom in a touch sequence whose touchstart was cancelled; its cancelled
+   * pointerdown (startMarker) stops the compatibility mouse events, and refuseNative and touchFinish the rest.
+   */
+  private touchStart = (event: TouchEvent) => {
+    if (this.penId === undefined || !this.touchOwned) return;
+    event.preventDefault();
+    // Cancelling a touchstart also cancels its click, so a pen tap on the marker must then click by itself. A pen
+    // arrives as touch input on most Windows devices, otherwise as mouse input that keeps its own click; Chromium
+    // has no Touch.touchType, so the pen's touch is the one that lands where its pointerdown did (not a palm).
+    const marker = this.marker;
+    if (marker && [...event.changedTouches].some(touch => Math.hypot(touch.clientX-marker.startX, touch.clientY-marker.startY) < 2)) marker.clickCancelled = true;
+  };
+  /**
+   * Cancelling the touchend of a finger that drew stops the browser's own click, which it may hold back or drop while
+   * it waits for a double tap; a tap then clicks at once by itself.
+   */
+  private touchFinish = (event: TouchEvent) => {
+    const lift = this.markerLift; if (!lift || ![...event.changedTouches].some(touch => Math.hypot(touch.clientX-lift.x, touch.clientY-lift.y) < 2)) return;
+    this.markerLift = undefined;
+    if (!event.cancelable) return;
+    event.preventDefault();
+    if (lift.tap) this.click(lift.tap);
+  };
+  /** While a finger draws with the marker, and just after it lifts, the browser's long-press selection and menu are refused. */
+  private refuseNative = (event: Event) => {
+    if (touchLike(this.lastPointerType) && (this.marker || performance.now() - this.markerEnded < 800)) event.preventDefault();
+  };
+
   private position(patch: Partial<ReaderState['position']>) { this.publish({ position: { ...this.snapshot.data.position, ...patch } }); }
   private capturePosition() {
     if (!this.ready().ok) return;
@@ -342,15 +412,20 @@ export class PdfjsReader implements ReaderService, AnchorService {
     if (!this.ready().ok) return;
     if (event instanceof MouseEvent && event.button !== 0) return;
     if (event instanceof KeyboardEvent && !['Shift','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key)) return;
-    const selection = window.getSelection(); const ref = this.snapshot.data.document;
     // A plain click on an existing band is an annotation action even if the
     // browser has not yet collapsed its old Range during mouseup capture.
     if (event instanceof MouseEvent && event.detail < 2 && !event.shiftKey && this.pointerStart && Math.hypot(event.clientX-this.pointerStart.x,event.clientY-this.pointerStart.y)<4) {
       const row=this.hitAnnotation(event.clientX,event.clientY);
       if (row) { this.showAnnotation(row.id); return; }
     }
+    this.publishSelection();
+  };
+  /** Publishes the current native selection inside the PDF text, or clears a collapsed one. */
+  private publishSelection() {
+    if (!this.ready().ok) return;
+    const selection = window.getSelection(); const ref = this.snapshot.data.document;
     if (!selection || !selection.rangeCount || selection.isCollapsed || !ref) {
-      this.publish({selection:null,menuTarget:null}); return;
+      this.publishedRange = undefined; this.publish({selection:null,menuTarget:null}); return;
     }
     const range = selection.getRangeAt(0);
     if (!this.surface.contains(range.commonAncestorContainer)) return;
@@ -394,8 +469,108 @@ export class PdfjsReader implements ReaderService, AnchorService {
     if (!pages.length || !selection.toString().trim()) return;
     const anchor: DocumentAnchor = { ...ref, pages };
     const captured = { id: crypto.randomUUID(), snapshot: { anchor, text: selection.toString() }, projection: this.project(anchor, 'viewport') as Projection & { space: 'viewport' } };
+    this.publishedRange = range.cloneRange();
     this.publish({ selection: captured, menuTarget: {kind: 'selection', selection: captured} });
+  }
+  private pointerDown = (event: PointerEvent) => {
+    this.pointerStart = {x:event.clientX,y:event.clientY}; this.lastPointerType = event.pointerType;
+    if (event.pointerType === 'pen') {
+      // A pen stroke is a gesture of its own and wins over fingers, such as a palm resting on the screen.
+      clearTimeout(this.touchSettle); this.cancelMarker(); this.penId = event.pointerId;
+      if (event.button === 0) this.startMarker(event); // not the barrel button or the eraser
+      return;
+    }
+    if (event.pointerType !== 'touch') return;
+    clearTimeout(this.touchSettle);
+    // The first finger of a new gesture: drop anything left by a lost pointerup.
+    if (event.isPrimary && this.penId === undefined) { this.cancelMarker(); this.markerLift = undefined; this.touches.clear(); this.touchOwned = false; }
+    this.touches.add(event.pointerId);
+    if (this.penId !== undefined) return;
+    // One finger on text draws; a second makes it the browser's pinch-zoom or two-finger pan, and drops the mark.
+    if (this.touches.size === 1) this.startMarker(event); else { this.cancelMarker(); this.touchOwned = false; }
   };
+  /** Auto-highlight works like a highlighter pen: a finger or pen that lands on text draws the selection. */
+  private startMarker(event: PointerEvent) {
+    const caret = this.snapshot.data.tool === 'auto-highlight' && this.ready().ok ? this.textCaret(event.clientX, event.clientY) : null;
+    if (!caret) return;
+    // A pen that arrives as mouse input sends no mousedown now, so no native drag selection either.
+    event.preventDefault();
+    this.touchOwned = true;
+    this.marker = { pointerId: event.pointerId, pen: event.pointerType === 'pen', ...caret, startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, moved: false, frame: 0, clickCancelled: false };
+    window.getSelection()?.removeAllRanges(); this.dismissMenu();
+  }
+  private touchMove = (event: PointerEvent) => {
+    const marker = this.marker; if (marker?.pointerId !== event.pointerId) return;
+    marker.x = event.clientX; marker.y = event.clientY;
+    if (!marker.frame) marker.frame = requestAnimationFrame(() => { marker.frame = 0; this.extendMarker(marker); });
+  };
+  private touchEnd = (event: PointerEvent) => {
+    if (event.pointerId === this.penId) this.penId = undefined;
+    else if (!this.touches.delete(event.pointerId)) return;
+    const marker = this.marker;
+    if (marker?.pointerId === event.pointerId) {
+      cancelAnimationFrame(marker.frame); marker.frame = 0;
+      if (event.type === 'pointercancel') this.cancelMarker();
+      else {
+        marker.x = event.clientX; marker.y = event.clientY; this.extendMarker(marker); this.marker = undefined;
+        if (!marker.pen) { this.markerEnded = performance.now(); this.markerLift = { x: event.clientX, y: event.clientY, tap: marker.moved ? undefined : event }; }
+        if (marker.moved) this.publishSelection(); else this.markerTap(marker, event);
+      }
+    }
+    if (!this.contacts()) { const owned = this.touchOwned; this.touchOwned = false; if (!owned) this.settleTouchSelection(); }
+  };
+  private contacts() { return this.touches.size + (this.penId === undefined ? 0 : 1); }
+  private extendMarker(marker: MarkerGesture) {
+    if (this.marker !== marker || (!marker.moved && Math.hypot(marker.x-marker.startX, marker.y-marker.startY) < 4)) return;
+    const caret = this.textCaret(marker.x, marker.y); if (!caret) return;
+    marker.moved = true;
+    window.getSelection()?.setBaseAndExtent(marker.node, marker.offset, caret.node, caret.offset);
+  }
+  private cancelMarker() {
+    const marker = this.marker; if (!marker) return;
+    this.marker = undefined; cancelAnimationFrame(marker.frame); window.getSelection()?.removeAllRanges();
+  }
+  /** The marker's pointerdown sends no mousedown or mouseup: handle the tap as a click would be. */
+  private markerTap(marker: MarkerGesture, event: PointerEvent) {
+    const row = this.hitAnnotation(event.clientX, event.clientY);
+    if (row) this.showAnnotation(row.id); else this.dismissMenu();
+    if (marker.clickCancelled) this.click(event);
+  }
+  private click(event: PointerEvent) {
+    event.target?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0,
+      clientX: event.clientX, clientY: event.clientY, screenX: event.screenX, screenY: event.screenY }));
+  }
+  /** A caret inside PDF.js text; null over blank page areas, links and Paperpane overlays. */
+  private textCaret(x: number, y: number): {node: Node; offset: number} | null {
+    const position = document.caretPositionFromPoint?.(x, y);
+    const range = position ? null : document.caretRangeFromPoint?.(x, y);
+    const node = position?.offsetNode ?? range?.startContainer, offset = position?.offset ?? range?.startOffset ?? 0;
+    const span = node?.nodeType === Node.TEXT_NODE ? node.parentElement : null;
+    return node && span?.closest('.textLayer') && this.surface.contains(span) ? { node, offset } : null;
+  }
+  /** Native touch or pen selection (long-press, then the browser's handles) reports only selectionchange. */
+  private nativeTouchSelection = () => {
+    if (!touchLike(this.lastPointerType) || this.touchOwned || !this.ready().ok) return;
+    const selection = window.getSelection();
+    // Collapses come from taps (handled on mouseup) or from Paperpane clearing a selection it used.
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (!this.surface.contains(range.commonAncestorContainer) || sameRange(range, this.publishedRange)) return;
+    clearTimeout(this.touchSettle);
+    // A handle is moving: hide the menu for the previous extent until the selection settles.
+    this.publishedRange = undefined;
+    if (this.snapshot.data.menuTarget?.kind === 'selection') this.publish({selection:null,menuTarget:null});
+    if (!this.contacts()) this.settleTouchSelection();
+  };
+  /** Publishes a touch selection once it stops changing; an unchanged one (e.g. after a scroll) is left alone. */
+  private settleTouchSelection() {
+    clearTimeout(this.touchSettle);
+    this.touchSettle = setTimeout(() => {
+      const selection = window.getSelection();
+      if (!touchLike(this.lastPointerType) || this.contacts() || !selection?.rangeCount || selection.isCollapsed) return;
+      if (!sameRange(selection.getRangeAt(0), this.publishedRange)) this.publishSelection();
+    }, 350);
+  }
   private hitAnnotation(x: number, y: number) {
     return [...this.annotations].reverse().find(row => !row.deletedAt && row.anchor.pages.some(page => {
       const projection = this.project({...row.anchor,pages:[{...page,rects:mergeHighlightRects(page.rects)}]},'viewport');
@@ -484,7 +659,7 @@ export class PdfjsReader implements ReaderService, AnchorService {
     window.getSelection()?.removeAllRanges();
     this.publish({selection:null, menuTarget:{kind:'annotation',annotationId:id,anchor:row.anchor,color:row.kind === 'highlight' ? row.color : undefined}});
   }
-  setTool(tool: ReaderState['tool']) { this.publish({tool}); }
+  setTool(tool: ReaderState['tool']) { if (tool !== 'auto-highlight') this.cancelMarker(); this.publish({tool}); }
   dismissMenu() { if (this.snapshot.data.menuTarget || this.snapshot.data.selection) this.publish({menuTarget:null,selection:null}); }
   search(query: string, options: {matchCase: boolean; wholeWord: boolean}) {
     this.locateFlash.clear();this.findScrollLeft=this.container.scrollLeft;++this.locateRequest;
@@ -507,5 +682,5 @@ export class PdfjsReader implements ReaderService, AnchorService {
     if (this.password?.id !== id) return failure('STALE_CONFIRMATION','密码请求已结束');
     await this.cancelOpen(); return success(undefined);
   }
-  async dispose() { if (this.disposed) return; setPaperpaneViewerTheme(this.surface, null); this.locateFlash.clear(); this.disposed = true; this.sessionLifecycle.abort(); this.lifecycle.abort(); this.observer.disconnect(); this.listeners.clear(); Object.values(this.projections).forEach(s=>s.clear()); this.password = undefined; this.highlights?.dispose(); this.highlights = undefined; this.links.setDocument(null); this.viewer.setDocument(null); await this.task?.destroy().catch(()=>{}); }
+  async dispose() { if (this.disposed) return; setPaperpaneViewerTheme(this.surface, null); this.locateFlash.clear(); clearTimeout(this.touchSettle); if (this.marker) cancelAnimationFrame(this.marker.frame); this.disposed = true; this.sessionLifecycle.abort(); this.lifecycle.abort(); this.observer.disconnect(); this.listeners.clear(); Object.values(this.projections).forEach(s=>s.clear()); this.password = undefined; this.highlights?.dispose(); this.highlights = undefined; this.links.setDocument(null); this.viewer.setDocument(null); await this.task?.destroy().catch(()=>{}); }
 }
