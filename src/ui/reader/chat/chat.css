@@ -189,7 +189,8 @@
 }
 
 /* A quiet caret at the end of text that is still arriving. */
-.pp-chat-a__text--streaming > :last-child::after {
+/* A caret following a block formula occupies a whole extra line. */
+.pp-chat-a__text--streaming > :last-child:not(.katex-display)::after {
   content: '';
   display: inline-block;
   width: 7px;
