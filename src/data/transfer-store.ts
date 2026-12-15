@@ -3,7 +3,7 @@ import { checkTarget, type SyncTarget } from '@/sync/settings';
 import { PaperDatabase } from './database';
 import { TRANSLATION_BATCH_CACHE_PREFIX } from './translation-store';
 import { imageReferences } from '@/transfer/assets';
-import { isSyncedMeta, recordPayload as payload } from '@/transfer/records';
+import { isSyncedMeta, redactResearch, recordPayload as payload } from '@/transfer/records';
 import { stable, sameContent, mergeEntities, contentAt, replaceContent, type MergeVersion } from '@/sync/merge';
 import { savedVersion, type SavedVersion } from '@/sync/versions';
 import type { TransferAsset, TransferSnapshot, TransferRecord, TransferResult } from '@/contracts/transfer';
@@ -19,12 +19,15 @@ const done=(tx:IDBTransaction)=>new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok
 /** Explicit durable-key allowlist. Never copy device IDs, runtime locks or credential stores. */
 export function portableMeta(row:TransferRecord):TransferRecord|undefined{
   const key=String(row.key??'');
-  if(key==='modelSettings-v1'){
-    const record=structuredClone(row) as any;
-    if(record.value?.view){record.value.keys={};record.value.view.endpoints=record.value.view.endpoints.map((e:any)=>({...e,hasKey:false}));record.value.view.sync={...record.value.view.sync,hasPassword:false};delete record.value.view.sync.password;}
-    return record;
+  if (key === 'modelSettings-v1' || key === 'overview-template-v1') return;
+  if (key.startsWith('transfer-version:')) {
+    const version = row.value as SavedVersion;
+    if (version?.store === 'meta' && (!isSyncedMeta(version.key) || version.key === 'overview-template-v1' ||
+      (version.key.startsWith('translation:') && (!version.path?.length || version.path.includes('profile'))) ||
+      (version.key.startsWith('ai-v1:') && (!version.path?.length || version.path.some(k => ['cards', 'signature', 'prompt'].includes(k))
+        || version.path.at(-1) === 'overviews' || (version.path.at(-2) === 'overviews' && version.path.at(-1)?.startsWith('@')))))) return;
   }
-  if(key==='readerPreferences'||isSyncedMeta(key))return structuredClone(row);
+  if(key==='readerPreferences'||isSyncedMeta(key))return redactResearch(structuredClone(row));
   return undefined;
 }
 const equal=(a:unknown,b:unknown)=>stable(a)===stable(b);
@@ -219,6 +222,7 @@ export class TransferStore extends PaperDatabase {
         const [database,name,key]=entity.split('/').map(decodeURIComponent);
         if(database!==db.name||!name||!key||!TRANSFER_STORES.includes(name as any))continue;
         const local=remap(key,mapping) as string;
+        if (name === 'meta' && local === 'overview-template-v1') continue;
         if (name === 'meta' && !isSyncedMeta(local)) throw new Error('云端记录不能删除本机设置');
         const old = currentOf(name).get(local);
         if(!old)continue;

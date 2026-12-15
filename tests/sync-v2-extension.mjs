@@ -1,6 +1,7 @@
 // Build the MV3 extension first. Each browser has a fresh temporary profile.
 // The only reachable DAV origin is this test's loopback server.
 import assert from 'node:assert/strict';
+import { modelVaultBrowser } from './helpers/model-vault-browser.mjs';
 import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -50,6 +51,14 @@ const server = createServer(async (req, res) => {
   if (method === 'PUT') {
     if (!folders.has(path.slice(0, path.lastIndexOf('/')))) return res.writeHead(409).end();
     files.set(path, Buffer.concat(chunks));
+    return res.writeHead(201).end();
+  }
+  if (method === 'MOVE') {
+    const dest = new URL(req.headers.destination).pathname;
+    if (!files.has(path)) return res.writeHead(404).end();
+    if (files.has(dest) && req.headers.overwrite === 'F') return res.writeHead(412).end();
+    files.set(dest, files.get(path));
+    files.delete(path);
     return res.writeHead(201).end();
   }
   if (method === 'DELETE') {
@@ -190,7 +199,7 @@ async function successful(p) {
   await p.locator('[data-tour=webdav]').getByText('已同步', { exact: true }).waitFor();
 }
 
-try {
+async function libraryFlow() {
   if (process.env.PAPERPANE_BASELINE) {
     await cp(resolve(process.env.PAPERPANE_BASELINE), upgradePath, { recursive: true });
     const base = await browser('before', upgradePath);
@@ -205,6 +214,7 @@ try {
   await button(a.p, '使用坚果云').click();
   assert.equal(await a.p.getByLabel('WebDAV 地址').inputValue(), 'https://dav.jianguoyun.com/dav/');
   await connect(a.p);
+  await button(a.p, '暂不上传').click();
   await button(a.p, '仅连接').waitFor();
   await screenshot(a.p, 'confirm');
   await screenshot(a.p, 'confirm-dark', 760, 'dark');
@@ -234,6 +244,7 @@ try {
   const b = await browser('b');
   const before = getPDFs();
   await connect(b.p);
+  await button(b.p, '暂不上传').click();
   await button(b.p, '开启同步').click();
   await successful(b.p);
   const cloud = await state(b.p);
@@ -339,6 +350,7 @@ try {
 
   const c = await browser('backup');
   await connect(c.p);
+  await button(c.p, '暂不上传').click();
   await button(c.p, '仅连接').click();
   await manual(c.p);
   assert.equal((await state(c.p)).assets.length, 0, 'manual sync respects on-demand mode');
@@ -490,11 +502,18 @@ try {
     assert.deepEqual(retained.notes, [other]);
     console.log('✓ original extension reads the library, in-place upgrade retains files, notes and preferences');
   }
+  console.log('✓ disconnect preserves files');
+}
+
+try {
+  if (!process.env.PAPERPANE_MODELS_ONLY) await libraryFlow();
+  await modelVaultBrowser({ browser, connect, button, files, screenshot, eventually });
   assert.deepEqual(errors, []);
-  console.log('✓ disconnect preserves files, no uncaught browser errors');
+  console.log('✓ no uncaught browser errors');
 } catch (error) {
   for (const ctx of contexts) for (const p of ctx.pages()) {
     if (!p.url().includes('extension://')) continue;
+    if (p.url().includes('/options.html')) await p.screenshot({ path: join(out, 'failed-' + contexts.indexOf(ctx) + '.png') }).catch(() => {});
     console.error(p.url().split('/').at(-1), (await p.locator('body').innerText()).slice(0, 350));
     if (p.url().includes('/options.html')) console.error((await state(p)).status);
   }

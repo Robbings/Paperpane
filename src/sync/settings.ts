@@ -1,3 +1,4 @@
+import { MODEL_KEY, MODEL_LINK, rememberSession } from '@/data/model-edits';
 import { PaperDatabase } from '@/data/database';
 import { SYNC_EDIT } from '@/data/sync-edits';
 import type { DavConnection } from './webdav-client';
@@ -57,7 +58,7 @@ function broadcast(key: string) {
   channel.close();
 }
 
-function value<T>(store: IDBObjectStore, key: string): Promise<T | undefined> {
+export function value<T>(store: IDBObjectStore, key: string): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
     const request = store.get(key);
     request.onsuccess = () => resolve(request.result?.value);
@@ -85,7 +86,7 @@ export class ConnectionStore extends PaperDatabase {
 
   async check(target: SyncTarget) { checkTarget(await this.view(), target); }
 
-  private async update(change: (store: IDBObjectStore) => Promise<Record<string, unknown>>, notify?: string) {
+  protected async update(change: (store: IDBObjectStore) => Promise<Record<string, unknown>>, notify?: string) {
     const tx = (await this.open()).transaction('meta', 'readwrite', { durability: 'strict' });
     const store = tx.objectStore('meta');
     const done = new Promise<void>((ok, no) => {
@@ -169,8 +170,9 @@ export class ConnectionStore extends PaperDatabase {
       };
       const previous = same && await value<SyncState>(store, SYNC_STATUS);
       const status = previous ? { ...PENDING, lastSuccess: previous.lastSuccess } : { phase: 'idle' };
-      return { [SECRET]: connection, [SYNC_STATUS]: status };
+      return { [SECRET]: connection, [SYNC_STATUS]: status, ...(!same && { [MODEL_KEY]: undefined, [MODEL_LINK]: undefined }) };
     });
+    await rememberSession().catch(() => {});
     return generation;
   }
 
@@ -200,10 +202,11 @@ export class ConnectionStore extends PaperDatabase {
       return {};
     });
   }
-  disconnect(service: 'dav' | 'zotero') {
-    return this.changeConnections(view => {
+  async disconnect(service: 'dav' | 'zotero') {
+    await this.changeConnections(view => {
       delete view[service];
-      return service === 'dav' ? { [SECRET]: undefined, [SYNC_STATUS]: { phase: 'idle' } } : { 'transfer-secret-zotero': undefined };
+      return service === 'dav' ? { [SECRET]: undefined, [MODEL_KEY]: undefined, [MODEL_LINK]: undefined, [SYNC_STATUS]: { phase: 'idle' } } : { 'transfer-secret-zotero': undefined };
     });
+    if (service === 'dav') await rememberSession().catch(() => {});
   }
 }

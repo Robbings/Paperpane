@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import { onWorkerEdit } from '@/data/sync-edits';
-import { ConnectionStore, PENDING, SYNC_STATUS } from './settings';
+import { ModelVault } from './models/vault';
+import { PENDING, SYNC_STATUS } from './settings';
 import type { SyncAction } from './triggers';
 import { synchronizeV2 } from './v2/engine';
 import { syncError } from './webdav-client';
@@ -14,7 +15,16 @@ type Job = { id: string; controller: AbortController; generation: string; automa
 /** Single owner for manual, scheduled and edit-triggered rounds. All content
  * and the outbound queue live in IndexedDB, not in this worker's timers. */
 export function installSync() {
-  const db = new ConnectionStore();
+  const db = new ModelVault();
+  let modelTimer: ReturnType<typeof setTimeout> | undefined;
+  const checkModels = async (job?: Job) => {
+    const { dav } = await db.view();
+    if (!dav || (!job && !dav.automatic)) return;
+    const { phase } = await db.modelStatus();
+    if (!['ready', 'pending', 'retry'].includes(phase)) return;
+    await db.perform({ generation: job?.generation ?? dav.generation ?? 'legacy', job: job?.id,
+      signal: job?.controller.signal ?? AbortSignal.timeout(120_000) }, { type: 'sync' });
+  };
   let active: Job | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let due = Infinity;
@@ -62,6 +72,7 @@ export function installSync() {
 
   async function recover() {
     await configure();
+    if ((await db.modelStatus()).phase === 'pending') void checkModels().catch(() => {});
     await navigator.locks.request(PERIODIC, { ifAvailable: true }, async lock => {
       if (!lock || active) return;
       const { dav } = await db.view();
@@ -78,6 +89,7 @@ export function installSync() {
   const ready = recover().catch(() => {});
 
   async function run(job: Job) {
+    void checkModels(job).catch(() => {});
     try {
       await synchronizeV2(job.controller.signal, { job: job.id, automatic: job.automatic, generation: job.generation, verifyFiles: !job.automatic });
     } catch {
@@ -148,7 +160,10 @@ export function installSync() {
       if (message.type === 'PAPERPANE_SYNC_EDIT') return edited(message.kind);
       await ready;
       const action: SyncAction = message.action;
-      if (action === 'cancel') {
+      if (action === 'models') {
+        clearTimeout(modelTimer);
+        modelTimer = setTimeout(() => void checkModels().catch(() => {}), 1500);
+      } else if (action === 'cancel') {
         if (active && message.job === active.id && message.generation === active.generation) active.controller.abort();
       } else if (action === 'configure') {
         await configure();

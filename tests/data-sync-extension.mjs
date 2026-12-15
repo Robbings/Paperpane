@@ -247,6 +247,7 @@ async function davConnect(page) {
   await page.getByLabel('WebDAV 用户名', { exact: true }).fill('test');
   await page.getByLabel('WebDAV 密码', { exact: true }).fill('password');
   await page.getByRole('button', { name: '连接', exact: true }).first().click();
+  await page.getByRole('button', { name: '暂不上传' }).click();
   await page.getByRole('button', { name: '仅连接' }).click();
   await page.getByRole('dialog').waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '同步', exact: true }).waitFor();

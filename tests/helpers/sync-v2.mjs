@@ -16,6 +16,8 @@ await build({
     export { TransferStore } from './src/data/transfer-store';
     export { synchronizeV2 } from './src/sync/v2/engine';
     export { readSyncedFile } from './src/sync/files';
+    export { ModelVault } from './src/sync/models/vault';
+    export { semantic, combine, localConfig } from './src/sync/models/config';
     export { ConnectionStore } from './src/sync/settings';
     export { WebDavClient } from './src/sync/webdav-client';
     export { canonical, flatten, syncSnapshot } from './src/sync/manifest';
@@ -23,7 +25,7 @@ await build({
   outfile: out, bundle: true, platform: 'node', format: 'esm', alias: { '@': resolve(repo, 'src') }, conditions: ['node'], logLevel: 'error',
 });
 export const { markSyncEdit, NoteDatabase, AnnotationDatabase, TransferStore, synchronizeV2,
-  readSyncedFile, ConnectionStore, WebDavClient, canonical, flatten, syncSnapshot } = await import(pathToFileURL(out).href + '?' + Date.now());
+  readSyncedFile, ModelVault, semantic, combine, localConfig, ConnectionStore, WebDavClient, canonical, flatten, syncSnapshot } = await import(pathToFileURL(out).href + '?' + Date.now());
 globalThis.IDBKeyRange = IDBKeyRange;
 globalThis.__paperpaneAutomergeWasm = new Uint8Array((await import('node:fs')).readFileSync(require.resolve('@automerge/automerge/automerge.wasm')));
 const request = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -38,6 +40,13 @@ export function memoryDav(log = { PUT: 0, GET: 0, PROPFIND: 0 }, noListing = fal
     if (o.method === 'MKCOL') { if (dirs.has(path)) return new Response('', { status: 405 }); dirs.add(path); return new Response('', { status: 201 }); }
     if (o.method === 'PUT') { files.set(path, new Uint8Array(await new Response(o.body).arrayBuffer())); return new Response('', { status: 201 }); }
     if (o.method === 'GET') return files.has(path) ? new Response(files.get(path)) : new Response('', { status: 404 });
+    if (o.method === 'MOVE') {
+      const dest = decodeURIComponent(new URL(o.headers.get('Destination')).pathname).replace(/^\/dav\//, '');
+      if (!files.has(path)) return new Response('', { status: 404 });
+      if (files.has(dest) && o.headers.get('Overwrite') === 'F') return new Response('', { status: 412 });
+      files.set(dest, files.get(path)); files.delete(path);
+      return new Response('', { status: 201 });
+    }
     if (o.method === 'DELETE') { files.delete(path); return new Response(null, { status: 204 }); }
     if (o.method === 'PROPFIND') {
       if (!dirs.has(path)) return new Response('', { status: 404 });

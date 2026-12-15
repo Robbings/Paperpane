@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 
-export type SyncAction = 'manual' | 'cancel' | 'configure' | 'focus' | 'hide' | 'online';
+export type SyncAction = 'manual' | 'models' | 'cancel' | 'configure' | 'focus' | 'hide' | 'online';
 
 export async function requestSync(action: SyncAction, options: { generation?: string; job?: string; start?: boolean } = {}) {
   const reload = '请在扩展管理页重新加载纸间';

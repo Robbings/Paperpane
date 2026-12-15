@@ -20,8 +20,8 @@ export function canonical(snapshot:TransferSnapshot):TransferSnapshot{
 export function flatten(snapshot:TransferSnapshot):EntityMap{
   const records:EntityMap={};for(const db of snapshot.databases)for(const [store,rows] of Object.entries(db.stores))for(const row of rows){
     const key=String(store==='meta'||store==='libraryPreferences'?row.key:row.id);
-    // Interface/model configuration stays device-local during automatic sync. Backups retain its redacted copy.
-    if(store==='meta'&&!isSyncedMeta(key))continue;
+    // Model configuration has a separate, optionally encrypted transport.
+    if(store==='meta'&&(!isSyncedMeta(key)||key==='overview-template-v1'))continue;
     records[[db.name,store,key].map(encodeURIComponent).join('/')]=recordPayload(row);
   }return records;
 }

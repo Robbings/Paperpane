@@ -113,6 +113,10 @@ export class WebDavClient {
     throw new DavError(412,'云端有更新，请重新同步');
   }
   async put(path:string,body:BodyInit,etag?:string|null,signal?:AbortSignal){const headers:Record<string,string>={};if(etag===null)headers['If-None-Match']='*';else if(etag)headers['If-Match']=etag;const r=await this.request('PUT',path,headers,body,signal);return r.headers.get('ETag');}
+  async move(source: string, destination: string, overwrite: boolean, signal?: AbortSignal) {
+    const result = await this.request('MOVE', source, { Destination: this.path(destination), Overwrite: overwrite ? 'T' : 'F' }, undefined, signal);
+    await result.body?.cancel();
+  }
   async mkdir(path:string,signal?:AbortSignal){try{await this.request('MKCOL',path,{},undefined,signal);}catch(e){if(!(e instanceof DavError)||e.status!==405)throw e;}}
   async remove(path:string,signal?:AbortSignal){try{await this.request('DELETE',path,{},undefined,signal);}catch(e){if(!(e instanceof DavError)||e.status!==404)throw e;}}
   /** Depth-0 lookup; 404 means absent. Use '' for the base so collections need no redirect. */

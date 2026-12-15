@@ -12,6 +12,7 @@ import { SettingGroup, SettingRow } from '../SettingRow';
 import { sinceText } from '../StatusLine';
 import { SyncConflicts } from '../SyncConflicts';
 import { SyncTrash } from '../SyncTrash';
+import { ModelSync } from './ModelSync';
 import { ZoteroDiscovery } from './ZoteroDiscovery';
 import { ZoteroSetupSteps } from '@/ui/library/ZoteroSetupSteps';
 
@@ -56,6 +57,7 @@ function WebDavGroup() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [modelOffer, setModelOffer] = useState<string>();
   const [offer, setOffer] = useState<string>();
   const [mode, setMode] = useState<PdfMode>('on-demand');
   const controller = useRef<AbortController | undefined>(undefined);
@@ -88,7 +90,7 @@ function WebDavGroup() {
       setPassword('');
       setEditing(false);
       setMode('on-demand');
-      if (!same) setOffer(next);
+      if (!same) setModelOffer(next);
       await requestSync('configure', { start: automatic, generation: next });
       if (same) done('WebDAV 已连接');
     } catch (error) {
@@ -218,6 +220,8 @@ function WebDavGroup() {
             <Switch label="自动同步" hideLabel checked={dav.automatic} disabled={running || busy} onChange={automatic => void update({ automatic })} />
           </SettingRow>
           <PdfDownloads value={dav.pdfs ?? 'all'} disabled={running || busy} onChange={pdfs => void update({ pdfs })} />
+          <ModelSync key={generation} generation={generation} first={modelOffer === generation}
+            onFinish={() => { setModelOffer(undefined); setOffer(generation); }} />
           <SyncConflicts />
           <ZoteroDiscovery />
         </>
