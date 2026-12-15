@@ -3,6 +3,7 @@ import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import { citations, normalizeSourceMarkers } from "@/ai/context";
 import { ResearchService } from "@/ai/service";
 import { renderResearchText } from "@/ai/markdown";
+import { streamingMarkdown } from "@/ai/streaming-markdown";
 import { defaultCards } from "@/ai/defaults";
 import { useConversationRuntime } from "@/ai/use-conversation-runtime";
 import { ChatPanel } from "@/ui/reader/chat/ChatPanel";
@@ -134,7 +135,9 @@ function ConversationPanel({
           !["running", "queued"].includes(m.generation?.state ?? "completed") &&
           !/\[\^[^\]]+\]/.test(normalized) &&
           /原文出处|第\s*\d+\s*页|\bpage\s*\d+/i.test(normalized);
-        const markdown = normalized + (unresolved ? " [^unlocated]" : "");
+        const markdown = m.role === "assistant" && m.generation?.state === "running"
+          ? streamingMarkdown(normalized)
+          : normalized + (unresolved ? " [^unlocated]" : "");
         return {
           ...m,
           markdown,
@@ -388,8 +391,10 @@ export function useResearch(
     setDiscussion(undefined);
     setFrontWindow(undefined);
     owner.researchSessions.add(s);
-    const off = s.subscribe(() => {
-      if (active) redraw((n) => n + 1);
+    // ConversationPanel already subscribes directly to the live messages.
+    // Don't re-render the entire PDF workspace for every arriving token.
+    const off = s.subscribe((scope) => {
+      if (active && scope !== "conversation") redraw((n) => n + 1);
     });
     void s.load();
     return () => {
