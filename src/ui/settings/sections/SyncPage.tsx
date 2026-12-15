@@ -168,7 +168,7 @@ function WebDavGroup() {
     <SettingGroup title="WebDAV 同步" actions={badge} tour="webdav">
       {!dav || editing ? (
         <>
-          <SettingRow label="地址" hint="填写 WebDAV 根地址，纸间会创建 paperpane 目录">
+          <SettingRow label="地址" hint={/^http:/i.test(url.trim()) ? 'HTTP 不加密传输，账号、密码和同步内容可能被读取。' : '填写 WebDAV 根地址，纸间会创建 paperpane 目录'}>
             <TextField label="WebDAV 地址" hideLabel placeholder="https://dav.example.com/" value={url} onChange={setUrl} />
           </SettingRow>
           <SettingRow label="用户名">

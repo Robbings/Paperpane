@@ -101,7 +101,7 @@ async function browser(profile, build = extension, fresh = true) {
     colorScheme: 'light',
     ignoreDefaultArgs: ['--disable-extensions'],
     args: ['--disable-extensions-except=' + build, '--load-extension=' + build, '--disable-background-networking',
-      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
+      '--no-proxy-server', '--host-resolver-rules=MAP dav.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   });
   contexts.push(context);
   context.setDefaultTimeout(10000);
@@ -115,8 +115,8 @@ async function browser(profile, build = extension, fresh = true) {
   return { context, worker, p, root };
 }
 
-async function connect(p) {
-  await p.getByLabel('WebDAV 地址').fill(dav);
+async function connect(p, address = dav) {
+  await p.getByLabel('WebDAV 地址').fill(address);
   await p.getByLabel('WebDAV 用户名').fill('reader');
   await p.getByLabel('WebDAV 密码').fill('fixture');
   await button(p, '连接').click();
@@ -243,7 +243,8 @@ async function libraryFlow() {
 
   const b = await browser('b');
   const before = getPDFs();
-  await connect(b.p);
+  // The second device uses an HTTP hostname, mapped only in this test browser.
+  await connect(b.p, dav.replace('127.0.0.1', 'dav.test'));
   await button(b.p, '暂不上传').click();
   await button(b.p, '开启同步').click();
   await successful(b.p);

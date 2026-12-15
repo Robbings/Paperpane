@@ -38,7 +38,8 @@ export class WebDavClient {
   constructor(connection:DavConnection,fetcher:typeof fetch=fetch){
     this.fetcher=fetcher.bind(globalThis);
     const url=new URL(connection.url);
-    if(url.username||url.password||url.search||url.hash||!['https:','http:'].includes(url.protocol)||(url.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw new Error('地址需要以 https:// 开头');
+    if (!['http:', 'https:'].includes(url.protocol)) throw new Error('WebDAV 地址需要以 http:// 或 https:// 开头');
+    if (url.username || url.password || url.search || url.hash) throw new Error('WebDAV 地址不能包含用户名、密码、查询参数或片段');
     url.pathname=url.pathname.replace(/\/*$/,'/');this.base=url;
     this.authorization='Basic '+btoa(Array.from(new TextEncoder().encode(connection.username+':'+connection.password),b=>String.fromCharCode(b)).join(''));
   }
