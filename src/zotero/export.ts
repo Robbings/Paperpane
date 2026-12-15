@@ -1,3 +1,4 @@
+import { readSyncedFile } from '@/sync/files';
 import { ZoteroClient, ZoteroError, zoteroKey } from './client';
 import { ZoteroMappings } from '@/data/zotero-mappings';
 import { TransferStore } from '@/data/transfer-store';
@@ -58,7 +59,7 @@ export async function exportZotero(client:ZoteroClient,ids:readonly string[],col
       const persisted=await save(item,link.version);link.version=persisted.version;link.collections=persisted.data.collections??[];await checkpoint();
       if(local.document){
         const doc=await db.getDocument(local.document.documentId);if(!doc||doc.fileVersion!==local.document.fileVersion)throw new Error('本机 PDF 版本已改变');
-        const blob=await db.readFile(doc),hash=md5(new Uint8Array(await blob.arrayBuffer()));
+        const blob=await readSyncedFile(db, doc, signal),hash=md5(new Uint8Array(await blob.arrayBuffer()));
         if(!link.attachmentKey){link.attachmentKey=zoteroKey();await checkpoint();}
         const fresh:ZoteroData={key:link.attachmentKey,itemType:'attachment',parentItem:link.itemKey,linkMode:'imported_file',title:doc.originalFilename,filename:doc.originalFilename,contentType:'application/pdf',tags:[]};
         let attachment=await existing(link.attachmentKey);

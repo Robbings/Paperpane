@@ -19,7 +19,8 @@ function PageThumb() {
 function problems(status: StatusSummary): { text: string; section: SettingsSection }[] {
   const list: { text: string; section: SettingsSection }[] = [];
   if (status.local === 'failed') list.push({ text: '有内容没能保存', section: 'general' });
-  if (status.sync === 'failed') list.push({ text: '同步失败', section: 'sync' });
+  if (status.syncFailedFiles && status.syncMessage) list.push({ text: status.syncMessage, section: 'sync' });
+  else if (status.sync === 'failed') list.push({ text: '同步失败', section: 'sync' });
   if (status.sync === 'conflict') list.push({ text: '同步有冲突', section: 'sync' });
   if (status.modelAvailability === 'unavailable') list.push({ text: status.modelMessage ?? '模型暂不可用', section: 'models' });
   return list;

@@ -4,13 +4,14 @@ import {
   EmptyState,
   IconButton,
   SaveStatus,
+  type SyncState,
 } from "@/ui/components";
 import { PanelHeader } from "@/ui/reader/panels/PanelHeader";
 import { useState, useSyncExternalStore } from "react";
 import type { NoteSession } from "@/domain/notes/session";
 import { noteToMarkdown } from "@/domain/notes/codec";
 import { MarkdownEditor } from "./MarkdownEditor";
-export function NotesEditorPanel({ session }: { session: NoteSession }) {
+export function NotesEditorPanel({ session, sync }: { session: NoteSession; sync?: SyncState }) {
   const [conflictOpen, setConflictOpen] = useState(false);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot),
     state = snapshot.data;
@@ -22,7 +23,7 @@ export function NotesEditorPanel({ session }: { session: NoteSession }) {
         title="笔记"
         actions={
           <>
-            <SaveStatus local={state.save.local} sync={state.save.sync} />
+            <SaveStatus local={state.save.local} sync={sync ?? state.save.sync} />
             {conflict && (
               <IconButton icon="alert" label="处理笔记冲突" size="md"
                 onClick={() => setConflictOpen(true)} />

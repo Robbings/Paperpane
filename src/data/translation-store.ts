@@ -1,3 +1,4 @@
+import { markSyncEdit } from './sync-edits';
 import { PaperDatabase, type StoredDocument } from './database';
 import { sentenceFinished, type ExtractedPaper, type SentenceTranslation, type TranslationRun } from '@/contracts/translation';
 import type { DocumentRef } from '@/contracts/document';
@@ -69,6 +70,7 @@ export class TranslationStore extends PaperDatabase {
 
   async saveExtraction(paper: ExtractedPaper) {
     await this.transact(true, async (tx) => {
+      markSyncEdit(tx);
       tx.objectStore('meta').put({ key: `${this.key(paper)}:source:${paper.version}`, value: paper });
     });
   }
@@ -183,6 +185,7 @@ export class TranslationStore extends PaperDatabase {
       const doc = (await request(docs.get(run.documentId))) as StoredDocument | undefined;
       if (!doc || doc.deletedAt || doc.fileVersion !== run.fileVersion)
         throw new Error('原文件版本已变化，请重新打开论文。');
+      markSyncEdit(tx);
       meta.put({ key, value: run });
       meta.delete(this.walKey(run, run.id));
       if (run.scope?.kind === 'selection') {

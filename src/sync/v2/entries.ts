@@ -1,4 +1,4 @@
-import { quiet, setFields, stable, textFields, type EntityMap, type MergeVersion } from '../merge';
+import { mergeText, quiet, setFields, stable, textFields, type EntityMap, type MergeVersion } from '../merge';
 import type { AutomergeApi } from './automerge';
 
 // 同步文档的形状：根上一张平铺的表，每个键是一条记录里的一个位置。
@@ -7,7 +7,7 @@ import type { AutomergeApi } from './automerge';
 //
 //   r␟<记录>                 记录本身的标记
 //   r␟<记录>␟title          一个字段（原子值）
-//   r␟<记录>␟value␟markdown 一段可协同的正文（按字符合并）
+//   r␟<记录>␟value␟markdown 一段完整的正文（按自然段处理并发修改）
 //   r␟<记录>␟tagIds␟#"t-a"  集合里的一个成员
 //   r␟<记录>␟messages␟@m1   按 id 排列的数组里的一项
 //   a␟<数据库>␟<附件>        一份附件的说明（不含文件本身）
@@ -33,7 +33,10 @@ const byId = (v: unknown[]) => v.length > 0 && v.every((x) => plain(x) && typeof
 function encodeValue(path: string, field: string, value: unknown, out: Map<string, Leaf>) {
   if (value === undefined) return;
   if (field.includes(SEP)) throw new Error('记录字段无效');
-  if (plain(value)) {
+  if (field === 'position' && plain(value) && 'pageIndex' in value) {
+    // Page, offset, zoom and rotation describe one visit. Never mix visits.
+    out.set(path, { kind: 'atom', json: stable(value) });
+  } else if (plain(value)) {
     out.set(path, { kind: 'object' });
     for (const [key, child] of Object.entries(value)) encodeValue(path + SEP + esc(key), key, child, out);
   } else if (Array.isArray(value) && setFields.has(field)) {
@@ -110,13 +113,11 @@ export function decode(leaves: Map<string, Leaf>): { records: EntityMap; assets:
           .filter(plain)
           .sort((a: any, b: any) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || String(a.id).localeCompare(String(b.id)));
       case 'object': {
-        const out: Record<string, unknown> = {};
-        for (const k of kids) out[unesc(k.slice(path.length + 1))] = value(k);
-        return out;
+        return Object.fromEntries(kids.map(k => [unesc(k.slice(path.length + 1)), value(k)]));
       }
     }
   };
-  const records: EntityMap = {}, assets: any[] = [];
+  const records: EntityMap = Object.create(null), assets: any[] = [];
   for (const key of leaves.keys()) {
     const cut = key.indexOf(SEP);
     if (key.startsWith(RECORD) && key.indexOf(SEP, RECORD.length) < 0) {
@@ -134,10 +135,18 @@ export function decode(leaves: Map<string, Leaf>): { records: EntityMap; assets:
 export const tombstoneKey = (record: string) => 'x' + SEP + esc(record);
 /** Records with a tombstone in the document. */
 export const tombstones = (keys: Iterable<string>) => [...keys].filter((k) => k.startsWith('x' + SEP)).map((k) => unesc(k.slice(2)));
-/** Every position of one record: its marker and everything inside it. */
-export function recordPositions(keys: Iterable<string>, record: string): string[] {
-  const prefix = RECORD + esc(record);
-  return [...keys].filter((k) => k === prefix || k.startsWith(prefix + SEP));
+/** Index only the records being deleted or revived. A large trash purge
+ * must not scan the whole document once per tombstone. */
+export function recordPositions(keys: Iterable<string>, records: string[]) {
+  const byRecord = new Map(records.map(record => [record, [] as string[]]));
+  if (!records.length) return byRecord;
+  for (const key of keys) {
+    if (!key.startsWith(RECORD)) continue;
+    const end = key.indexOf(SEP, RECORD.length);
+    const record = unesc(key.slice(RECORD.length, end < 0 ? undefined : end));
+    byRecord.get(record)?.push(key);
+  }
+  return byRecord;
 }
 
 /** Where a position sits inside its record, in the path form saved versions use. */
@@ -171,15 +180,23 @@ export function capture(A: AutomergeApi, d: Record<string, unknown>, local: Map<
   for (const key of current.keys()) if (key.startsWith(RECORD) && !local.has(key) && !isQuiet(key) && present.has(recordOf(key))) changed.add(recordOf(key));
   for (const [key, leaf] of local) {
     const now = current.get(key);
+    if (!join && key.endsWith(SEP + 'lastReadAt') && !sameLeaf(now, leaf)) {
+      d[key] = stored(A, leaf);
+      const positionKey = recordOf(key) + SEP + 'position';
+      const position = local.get(positionKey);
+      if (position?.kind === 'atom') d[positionKey] = stored(A, position);
+      continue;
+    }
     if (sameLeaf(now, leaf)) continue;
-    if (now && isQuiet(key) && !changed.has(recordOf(key))) continue;
+    if (now && isQuiet(key) && !changed.has(recordOf(key)) && !key.endsWith(SEP + 'position')) continue;
     if (now && join) {
       const at = versionable(key);
       if (at && (leaf.kind === 'atom' || leaf.kind === 'text')) versions.push({ entity: at.entity, path: at.path, value: leaf.kind === 'atom' ? JSON.parse(leaf.json) : leaf.text });
       continue;
     }
-    if (now?.kind === 'text' && leaf.kind === 'text') A.updateText(d as any, [key], leaf.text);
-    else d[key] = stored(A, leaf);
+    // A replacement is one register write. Character CRDT edits to the same
+    // number or formula can otherwise manufacture text nobody ever wrote.
+    d[key] = stored(A, leaf);
   }
   if (!join)
     for (const key of current.keys()) {
@@ -189,73 +206,97 @@ export function capture(A: AutomergeApi, d: Record<string, unknown>, local: Map<
   return versions;
 }
 
-/**
- * Concurrent values of one position: the document shows one of them on every
- * device; each distinct value is returned as a version, then the shown one is
- * written again so the same conflict is not reported twice.
- */
-export function settleConflicts(A: AutomergeApi, doc: Record<string, unknown>): { versions: MergeVersion[]; keys: string[] } {
-  const versions: MergeVersion[] = [], keys: string[] = [];
-  for (const key of Object.keys(doc)) {
-    const conflicts = A.getConflicts(doc as any, key);
-    if (!conflicts || Object.keys(conflicts).length < 2) continue;
-    keys.push(key);
-    const at = versionable(key);
-    if (!at) continue;
-    const seen = new Set<string>();
-    // Competing values come back as plain strings either way; the shown value tells
-    // whether this position holds collaborative text or encoded atoms.
-    const text = typeof doc[key] === 'string';
-    for (const value of Object.values(conflicts)) {
-      const leaf = typeof value === 'string' && !text ? leafOf(A, new A.ImmutableString(value)) : leafOf(A, value);
-      if (!leaf || (leaf.kind !== 'atom' && leaf.kind !== 'text')) continue;
-      const v = leaf.kind === 'atom' ? JSON.parse(leaf.json) : leaf.text;
-      if (seen.has(stable(v))) continue;
-      seen.add(stable(v));
-      versions.push({ entity: at.entity, path: at.path, value: v });
+/** Find the actual common ancestor, even when both writers published offline
+ * and the first client to see the conflict is a third device. Only needed on
+ * competing whole-text assignments. */
+function commonText(A: AutomergeApi, doc: Record<string, unknown>, key: string, ops: string[]) {
+  const changes = A.getChangesMetaSince(doc, []);
+  const byHash = new Map(changes.map(change => [change.hash, change]));
+  const paths = ops.map(op => {
+    const [id, actor] = op.split('@');
+    const write = changes.find(change => change.actor === actor && change.startOp <= Number(id) && Number(id) <= change.maxOp);
+    const todo = [...(write?.deps ?? [])], visited = new Set<string>();
+    while (todo.length) {
+      const hash = todo.pop()!;
+      if (visited.has(hash)) continue;
+      visited.add(hash);
+      todo.push(...(byHash.get(hash)?.deps ?? []));
     }
-    if (seen.size < 2) versions.splice(versions.length - seen.size, seen.size);
+    return visited;
+  });
+  const common = new Set([...paths[0]!].filter(hash => paths.every(path => path.has(hash))));
+  const tips = new Set(common);
+  for (const hash of common) for (const parent of byHash.get(hash)?.deps ?? []) tips.delete(parent);
+  if (!tips.size) return;
+  const ancestor = A.view(doc, [...tips]);
+  const text = ancestor[key];
+  return typeof text === 'string' ? text : undefined;
+}
+
+/** Keep paragraphs intact, including numeric and formula replacements that
+ * happen to share some unchanged digits. */
+function separateParagraphs(base: string, left: string, right: string) {
+  const span = (value: string) => {
+    let start = 0, end = base.length, stop = value.length;
+    while (start < end && start < stop && base[start] === value[start]) start++;
+    while (end > start && stop > start && base[end - 1] === value[stop - 1]) { end--; stop--; }
+    return { start, end };
+  };
+  const [a, b] = [span(left), span(right)].sort((x, y) => x.start - y.start);
+  if (/\n\s*\n/.test(base.slice(a!.end, b!.start))) return mergeText(base, left, right);
+}
+
+/** Matching actor ids bind both registers to the same visit. Resolve the
+ * timestamp first so merging clients agree even when page numbers shrink. */
+function resolveVisit(A: AutomergeApi, doc: Record<string, unknown>, key: string, conflicts: Record<string, unknown>, resolved: Map<string, Leaf>) {
+  const positionKey = key.slice(0, -'lastReadAt'.length) + 'position';
+  const positions = A.getConflicts(doc, positionKey) ?? {};
+  const visits = Object.entries(conflicts).map(([op, value]) => ({
+    actor: op.split('@')[1], at: String(value),
+  })).sort((a, b) => b.at.localeCompare(a.at) || String(b.actor).localeCompare(String(a.actor)));
+  for (const { actor, at } of visits) {
+    const position = Object.entries(positions).find(([op]) => op.split('@')[1] === actor);
+    if (!at.startsWith('="') || !position || !String(position[1]).startsWith('={')) continue;
+    resolved.set(key, { kind: 'atom', json: at.slice(1) });
+    resolved.set(positionKey, { kind: 'atom', json: String(position[1]).slice(1) });
+    return;
   }
-  return { versions, keys };
 }
 
-/** The changed span between two texts: [start, end) in `before`, [start, stop) in `after`. */
-function span(before: string, after: string) {
-  let start = 0, end = before.length, stop = after.length;
-  while (start < end && start < stop && before[start] === after[start]) start++;
-  while (end > start && stop > start && before[end - 1] === after[stop - 1]) { end--; stop--; }
-  return { start, end, stop };
-}
-/** Indexes of the blank-line separated paragraphs of `text` that [from, to] reaches. */
-function paragraphs(text: string, from: number, to: number): Set<number> {
-  const index = (p: number) => text.slice(0, p).split(/\n\s*\n/).length - 1;
-  const out = new Set<number>();
-  for (let i = index(from); i <= index(Math.max(from, to)); i++) out.add(i);
-  return out;
-}
-
-/**
- * Text edited here and by another device in the same paragraph: the merged text
- * may interleave both, so this device's text is kept as a version. Edits to
- * different paragraphs merge without one. `remote` is the base plus only the
- * changes downloaded this time: the other side's text before interleaving.
- */
-export function overlappingText(base: Map<string, Leaf>, local: Map<string, Leaf>, merged: Map<string, Leaf>, remote: Map<string, Leaf>): MergeVersion[] {
+/** Resolve a register once. Independent paragraphs combine, everything else
+ * keeps the deterministic visible candidate plus both intact alternatives. */
+export function settleConflicts(A: AutomergeApi, doc: Record<string, unknown>) {
   const versions: MergeVersion[] = [];
-  for (const [key, mine] of local) {
-    const before = base.get(key), after = merged.get(key);
-    if (mine.kind !== 'text' || before?.kind !== 'text' || after?.kind !== 'text') continue;
-    if (before.text === mine.text || after.text === mine.text) continue;
-    // Both spans are measured in this device's text before the merge.
-    const o = span(before.text, mine.text), t = span(mine.text, after.text);
-    const ours = paragraphs(mine.text, o.start, o.stop), theirs = paragraphs(mine.text, t.start, t.end);
-    if (![...theirs].some((i) => ours.has(i))) continue;
+  const resolved = new Map<string, Leaf>();
+  for (const key of Object.keys(doc)) {
+    const conflicts = A.getConflicts(doc, key);
+    if (!conflicts || Object.keys(conflicts).length < 2) continue;
+    const shown = leafOf(A, doc[key]);
+    if (!shown) continue;
+    if (!resolved.has(key)) resolved.set(key, shown);
+    if (key.endsWith(SEP + 'lastReadAt')) resolveVisit(A, doc, key, conflicts, resolved);
     const at = versionable(key);
-    if (!at) continue;
-    versions.push({ entity: at.entity, path: at.path, value: mine.text });
-    // And the other side's text as it was, before the two were interleaved.
-    const theirsText = remote.get(key);
-    if (theirsText?.kind === 'text' && theirsText.text !== mine.text) versions.push({ entity: at.entity, path: at.path, value: theirsText.text });
+    if (!at || decodeURIComponent(at.entity).includes('/meta/transfer-version:')) continue;
+    const values = new Map<string, unknown>();
+    for (const value of Object.values(conflicts)) {
+      const leaf = typeof value === 'string' && shown.kind !== 'text' ? leafOf(A, new A.ImmutableString(value)) : leafOf(A, value);
+      if (leaf?.kind !== 'atom' && leaf?.kind !== 'text') continue;
+      const v = leaf.kind === 'atom' ? JSON.parse(leaf.json) : leaf.text;
+      values.set(stable(v), v);
+    }
+    if (values.size < 2) continue;
+    if (shown.kind === 'text' && values.size === 2) {
+      const [a, b] = [...values.values()];
+      const base = commonText(A, doc, key, Object.keys(conflicts));
+      if (base !== undefined && typeof a === 'string' && typeof b === 'string') {
+        const merged = separateParagraphs(base, a, b);
+        if (merged !== undefined) {
+          resolved.set(key, { kind: 'text', text: merged });
+          continue;
+        }
+      }
+    }
+    for (const value of values.values()) versions.push({ entity: at.entity, path: at.path, value });
   }
-  return versions;
+  return { versions, resolved };
 }

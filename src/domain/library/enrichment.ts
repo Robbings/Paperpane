@@ -10,7 +10,7 @@ export function createLibraryEnrichment(database: LibraryDatabase, service: Libr
   const importing = () => imports.getSnapshot().some(j => !['completed', 'failed', 'cancelled'].includes(j.phase));
   async function pump() {
     if (busy || disposed || importing()) return;
-    const item = service.getSnapshot().data.items.find(i => i.document && i.hasPdf && !attempted.has(i.document.documentId));
+    const item = service.getSnapshot().data.items.find(i => i.document && i.hasPdf && !i.remotePdf && !attempted.has(i.document.documentId));
     if (!item?.document) return;
     busy = true; controller = new AbortController(); const current = controller;
     try {

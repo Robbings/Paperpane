@@ -32,7 +32,7 @@ pnpm build:edge
 
 网页中的 PDF 链接和嵌入 PDF 会出现打开按钮；支持的 Chrome 原生 PDF 页面左下角也有悬浮按钮。扩展图标弹窗会识别当前页面，提供打开 PDF、最近阅读、文献库及设置入口。
 
-弹窗使用真实标签页和文献库数据：已入库标记、最近三篇论文的编辑后标题、阅读位置和时间会随数据变化更新。模型状态读取已保存的默认/翻译模型与关联接口；「已配置」表示配置完整，不表示刚刚测试过网络连接。同步引擎尚未实现，状态栏会明确显示尚未接入或配置不完整，不会宣称已同步。
+弹窗使用真实标签页和文献库数据：已入库标记、最近三篇论文的编辑后标题、阅读位置和时间会随数据变化更新。模型状态读取已保存的默认/翻译模型与关联接口；「已配置」表示配置完整，不表示刚刚测试过网络连接。WebDAV 的状态由后台任务和本机已提交的改动共同决定。实现与验证方法见 [WebDAV 同步](webdav-sync.md)。
 
 Google Scholar 搜索结果会逐条显示打开按钮：优先右侧标注的 PDF，可退回已知开放平台的标题链接；HTML-only 和引用条目不会添加误导入口。已增加 ACL Anthology、OpenReview、CVF、NeurIPS、PMLR、Hugging Face Papers、bioRxiv/medRxiv、HAL、Semantic Scholar、PubMed Central、Zenodo、Frontiers、PLOS 适配。
 

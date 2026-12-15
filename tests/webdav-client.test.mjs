@@ -60,3 +60,28 @@ test('parent ETag fallback selects only the requested file, preserving escaped v
   return new Response('<d:multistatus xmlns:d="DAV:"><d:response><d:href>/root/paperpane/other.json</d:href><d:propstat><d:prop><d:getetag>&quot;wrong&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/root/paperpane/manifest.json</d:href><d:propstat><d:prop><d:getetag>&quot;right&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>',{status:207});
  });assert.equal((await client.get('paperpane/manifest.json')).etag,'"right"');
 });
+
+test('collection requests use canonical slashes so Apache never needs to redirect a write', async () => {
+  const calls = [];
+  const client = new WebDavClient({ url: 'https://dav.test/library/', username: 'u', password: 'p' }, async (url, options) => {
+    calls.push([options.method, new URL(url).pathname, options.redirect]);
+    if (options.method === 'PROPFIND') return new Response('<d:multistatus xmlns:d="DAV:"/>', { status: 207 });
+    return new Response('', { status: 201 });
+  });
+  await client.mkdir('paperpane');
+  await client.names('paperpane/sync-v2/changes');
+  await client.list('');
+  await client.put('paperpane/example.txt', 'text');
+  assert.deepEqual(calls, [
+    ['MKCOL', '/library/paperpane/', 'error'],
+    ['PROPFIND', '/library/paperpane/sync-v2/changes/', 'error'],
+    ['PROPFIND', '/library/', 'error'],
+    ['PUT', '/library/paperpane/example.txt', 'error'],
+  ]);
+});
+
+test('a truncated multistatus cannot be trusted as an empty directory', async () => {
+  const client = new WebDavClient({ url: 'https://dav.test/', username: 'u', password: 'p' }, async () =>
+    new Response('<d:multistatus xmlns:d="DAV:"><d:response>', { status: 207 }));
+  await assert.rejects(client.names('paperpane/sync-v2/changes'), /目录响应无效/);
+});

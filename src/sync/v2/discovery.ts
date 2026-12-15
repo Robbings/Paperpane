@@ -24,6 +24,8 @@ export interface Header {
   writer: string;
   /** The file this writer wrote just before, or null for its first. */
   prev: string | null;
+  /** Optional full-document checkpoint. Older clients still follow prev. */
+  covered?: string[];
 }
 
 const MAGIC = new TextEncoder().encode('PPV2\n');
@@ -46,9 +48,10 @@ export function unpack(bytes: Uint8Array): { header?: Header; chunk: Uint8Array 
   try {
     const header = JSON.parse(new TextDecoder().decode(bytes.subarray(start, start + length)));
     const valid = header && WRITER.test(header.writer) && (header.prev === null || NAME.test(header.prev));
-    return { header: valid ? header : undefined, chunk: bytes.subarray(start + length) };
+    if (!valid || (header.covered !== undefined && !validList(header.covered, NAME))) throw new Error();
+    return { header, chunk: bytes.subarray(start + length) };
   } catch {
-    return { chunk: bytes.subarray(start + length) };
+    throw new Error('云端同步文件头损坏');
   }
 }
 
@@ -60,33 +63,55 @@ interface Pointer {
   writers: string[];
 }
 
-async function getJson(client: WebDavClient, path: string, signal: AbortSignal): Promise<any> {
+function validList(list: unknown, pattern: RegExp): list is string[] {
+  return Array.isArray(list) && list.every(item => typeof item === 'string' && pattern.test(item));
+}
+
+/** Only a 404 can mean a new collection. Never replace a registry which
+ * couldn't be read (authentication, throttling, truncated JSON, etc). */
+async function getJson(client: WebDavClient, path: string, signal: AbortSignal): Promise<Pointer | undefined> {
   try {
     const bytes = await responseBytes(await client.download(path, signal), 4 * 1024 * 1024, signal);
-    return JSON.parse(new TextDecoder().decode(bytes));
+    const entry = JSON.parse(new TextDecoder().decode(bytes));
+    if (!validList(entry?.writers, WRITER) || !entry.writers.length ||
+        (path !== REGISTRY && (!validList(entry.heads, NAME) || !entry.heads.length || path !== HEADS + '/' + entry.writer + '.json'))) {
+      throw new Error('云端设备索引无效');
+    }
+    return entry;
   } catch (e) {
-    if (signal.aborted) throw e;
-    // Missing, briefly unavailable or half-written: treated as empty, read again next time.
-    return undefined;
+    if (e instanceof DavError && e.status === 404) return;
+    if (e instanceof SyntaxError) throw new Error('云端设备索引损坏');
+    throw e;
   }
 }
-const names = (v: unknown, pattern: RegExp) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && pattern.test(x)) : []);
 
-/** Every writer reachable from the registry and the writers already known, with their newest files. */
+/** A missing pointer for an already registered writer is not an empty library. */
 export async function readPointers(client: WebDavClient, known: Iterable<string>, signal: AbortSignal) {
   const registry = await getJson(client, REGISTRY, signal);
-  const writers = new Set([...known, ...names(registry?.writers, WRITER)]);
+  const writers = new Set([...known, ...(registry?.writers ?? [])]);
+  // A registry write may have been interrupted after publishing the first
+  // pointer. Only a valid, readable pointer authorizes repairing the index.
+  if (!registry) {
+    const names = await listNames(client, HEADS, signal);
+    for (const name of names) if (/^[a-f0-9]{32}\.json$/.test(name)) writers.add(name.slice(0, -5));
+  }
   const heads = new Map<string, string[]>();
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const writer of [...writers]) {
-      if (heads.has(writer)) continue;
-      const pointer = await getJson(client, `${HEADS}/${writer}.json`, signal);
-      heads.set(writer, names(pointer?.heads, NAME));
-      for (const other of names(pointer?.writers, WRITER)) if (!writers.has(other)) { writers.add(other); changed = true; }
+  const pending = [...writers];
+  while (pending.length) {
+    if (writers.size > 1024) throw new Error('云端设备索引过大');
+    const batch = pending.splice(0, 4);
+    const pointers = await Promise.all(batch.map(writer => getJson(client, HEADS + '/' + writer + '.json', signal)));
+    for (const pointer of pointers) {
+      if (!pointer) throw new Error('找不到云端同步记录，请核对 WebDAV 目录');
+      heads.set(pointer.writer, pointer.heads);
+      for (const other of pointer.writers) {
+        if (writers.has(other)) continue;
+        writers.add(other);
+        pending.push(other);
+      }
     }
   }
-  return { writers, heads, registered: names(registry?.writers, WRITER) };
+  return { writers, heads, registered: registry?.writers ?? [] };
 }
 
 type Write = (path: string, body: Blob) => Promise<void>;
@@ -101,33 +126,36 @@ export async function publishPointer(client: WebDavClient, write: Write, writer:
   const path = `${HEADS}/${writer}.json`;
   for (let attempt = 0; attempt < 4; attempt++) {
     const current = await getJson(client, path, signal);
-    const heads = new Set(names(current?.heads, NAME).filter((n) => !replaced.includes(n)));
+    const heads = new Set((current?.heads ?? []).filter((n) => !replaced.includes(n)));
     heads.add(latest);
-    const pointer: Pointer = { writer, heads: [...heads].sort(), writers: [...new Set([...writers, ...names(current?.writers, WRITER), writer])].sort() };
+    const pointer: Pointer = { writer, heads: [...heads].sort(), writers: [...new Set([...writers, ...(current?.writers ?? []), writer])].sort() };
     await write(path, json(pointer));
     const back = await getJson(client, path, signal);
-    if (names(back?.heads, NAME).includes(latest)) return;
+    if (back?.heads.includes(latest)) return;
   }
   throw new Error('同步指针没能写入，请稍后重试');
 }
 
-/** Adds this writer to the registry when it is missing; others' entries are kept. */
-export async function register(client: WebDavClient, write: Write, writer: string, writers: Set<string>, signal: AbortSignal) {
-  for (let attempt = 0; attempt < 4; attempt++) {
+/** Reconcile the full set of verified writers, including those restored by a reader. */
+export async function register(client: WebDavClient, write: Write, writers: Set<string>, signal: AbortSignal) {
+  for (let attempt = 0; attempt <= 4; attempt++) {
     const current = await getJson(client, REGISTRY, signal);
-    const listed = names(current?.writers, WRITER);
-    if (listed.includes(writer)) return;
-    await write(REGISTRY, json({ writers: [...new Set([...listed, ...writers, writer])].sort() }));
+    const listed = current?.writers ?? [];
+    if ([...writers].every(writer => listed.includes(writer))) return;
+    if (attempt < 4) await write(REGISTRY, json({ writers: [...new Set([...listed, ...writers])].sort() }));
   }
   throw new Error('同步设备名单没能写入，请稍后重试');
 }
 
-/** Best effort: servers whose listings are current find files faster this way. */
-export async function listed(client: WebDavClient, signal: AbortSignal): Promise<string[]> {
+export async function listed(client: WebDavClient, signal: AbortSignal) {
+  return (await listNames(client, CHANGES, signal)).filter(name => NAME.test(name));
+}
+
+async function listNames(client: WebDavClient, path: string, signal: AbortSignal) {
   try {
-    return (await client.names(CHANGES, signal)).filter((n) => NAME.test(n));
+    return await client.names(path, signal);
   } catch (e) {
-    if (signal.aborted || (e instanceof DavError && [401, 403].includes(e.status))) throw e;
-    return [];
+    if (e instanceof DavError && [405, 501].includes(e.status)) return [];
+    throw e;
   }
 }

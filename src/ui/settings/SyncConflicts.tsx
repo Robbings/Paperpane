@@ -59,7 +59,8 @@ export function SyncConflicts() {
     try {
       const values = await db.versions();
       setItems(values);
-      setSelected((old) => (old ? values.find((v) => v.id === old.id) : values[0]));
+      const alternatives = values.filter(v => stable(v.current) !== stable(v.value));
+      setSelected(old => alternatives.find(v => v.id === old?.id) ?? alternatives[0]);
     } finally {
       await db.close();
     }
@@ -71,7 +72,9 @@ export function SyncConflicts() {
     };
     refresh();
     const channel = new BroadcastChannel('paperpane-transfer');
-    channel.onmessage = refresh;
+    channel.onmessage = event => {
+      if (event.data?.type === 'restored') refresh();
+    };
     return () => {
       alive = false;
       channel.close();
@@ -99,7 +102,7 @@ export function SyncConflicts() {
 
   return (
     <>
-      <SettingRow label="另存的版本" hint="两端改了同一处时，另一份保留在这里；不处理也不影响同步">
+      <SettingRow label="另存的版本" hint="同一处的不同改动会分别保留">
         <span className="pp-set-value">{alternatives.length} 项</span>
         <Button size="sm" onClick={() => setOpen(true)}>
           查看

@@ -115,7 +115,7 @@
 
 <img src="docs/readme/images/library.png" width="100%" alt="文献库：文件夹、标签和论文详情" />
 
-- **WebDAV 同步**：连接坚果云、Nextcloud 等 WebDAV 服务，在多台电脑之间同步论文、批注和笔记；服务器不支持可靠同步时可以只做云备份。
+- **WebDAV 同步** 支持多台电脑合并文献、批注、笔记和阅读位置。PDF 可按需下载或全部保存在本机，也可以只用云备份。
 - **完整备份**：一键导出包含 PDF、书目、批注和笔记的备份包，可以在新的浏览器里恢复。
 - **Zotero 往返**：从 Zotero 个人库导入论文和批注，也可以把论文和高亮导出回 Zotero。
 
@@ -182,7 +182,7 @@ arXiv、Google Scholar、Semantic Scholar、OpenReview、ACL Anthology、CVF Ope
 
 <br />
 
-在「设置 → 同步与备份」里连接同一个 WebDAV，两台电脑会自动同步；也可以导出完整备份，在新电脑上恢复。
+在两台电脑的「设置 → 同步与备份」里连接同一个 WebDAV 目录，选择「开启同步」。新连接默认按需下载 PDF，需要离线阅读可选「全部」。选择「仅连接」后可手动同步或使用云备份。换机前也可以导出完整备份，在新电脑上恢复。
 
 </details>
 

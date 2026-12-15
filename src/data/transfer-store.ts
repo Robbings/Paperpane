@@ -1,10 +1,12 @@
+import { markSyncEdit, SYNC_EDIT } from './sync-edits';
+import { checkTarget, type SyncTarget } from '@/sync/settings';
 import { PaperDatabase } from './database';
 import { TRANSLATION_BATCH_CACHE_PREFIX } from './translation-store';
 import { imageReferences } from '@/transfer/assets';
-import { recordPayload as payload } from '@/transfer/records';
+import { isSyncedMeta, recordPayload as payload } from '@/transfer/records';
 import { stable, sameContent, mergeEntities, contentAt, replaceContent, type MergeVersion } from '@/sync/merge';
 import { savedVersion, type SavedVersion } from '@/sync/versions';
-import type { TransferSnapshot, TransferRecord, TransferResult } from '@/contracts/transfer';
+import type { TransferAsset, TransferSnapshot, TransferRecord, TransferResult } from '@/contracts/transfer';
 import { canonical, flatten } from '@/sync/manifest';
 
 /** Days a paper or folder stays in the trash before it is deleted for good. */
@@ -22,7 +24,7 @@ export function portableMeta(row:TransferRecord):TransferRecord|undefined{
     if(record.value?.view){record.value.keys={};record.value.view.endpoints=record.value.view.endpoints.map((e:any)=>({...e,hasKey:false}));record.value.view.sync={...record.value.view.sync,hasPassword:false};delete record.value.view.sync.password;}
     return record;
   }
-  if(key==='readerPreferences'||key==='overview-template-v1'||/^(transfer-version:|notes:v1:|translation:|ai-v1:|transcription:|element-copy:|formula-plan:|zotero-map:|zotero-note:|zotero-original:)/.test(key))return structuredClone(row);
+  if(key==='readerPreferences'||isSyncedMeta(key))return structuredClone(row);
   return undefined;
 }
 const equal=(a:unknown,b:unknown)=>stable(a)===stable(b);
@@ -48,14 +50,33 @@ function remap(value:unknown,mapping:Map<string,string>):any{
   return value;
 }
 export interface TransferConflict {id:string;store:string;key:string;local:TransferRecord;remote:TransferRecord;snapshotId:string;external?:{mappingKey:string;version:number;original?:unknown;slots?:{id:string;key:string}[]}}
+/** Re-read local edits before applying a prepared merge, especially before permanent removals. */
+export class LocalEdit extends Error {}
+export interface RestoreGuard extends SyncTarget {
+  edit?: string;
+  remoteFiles?: ReadonlySet<string>;
+}
+
+/** Read the final transaction view. Another note or saved version, including
+ * one received in this round, may still refer to the same image. */
+async function removeUnusedImages(tx: IDBTransaction, removed: TransferRecord[]) {
+  const candidates = imageReferences(removed);
+  if (!candidates.size) return;
+  const remaining = await request(tx.objectStore('meta').getAll());
+  const used = imageReferences(remaining.filter(row => isSyncedMeta(row.key)));
+  const assets = tx.objectStore('assets');
+  for (const hash of candidates) if (!used.has(hash)) assets.delete('note-image:' + hash);
+}
+
 export class TransferStore extends PaperDatabase {
   async snapshot(complete=true):Promise<TransferSnapshot>{
     await this.migrateConflicts();
     const db=await this.open();
     const names=[...db.objectStoreNames].filter(n=>!['assets','changes','cache'].includes(n));
     if(names.some(n=>!TRANSFER_STORES.includes(n as any)))throw new Error('备份来自更新的版本，请先更新纸间');
-    const tx=db.transaction([...names,'assets'],'readonly'),completion=done(tx);
-    const values=await Promise.all([...names,'assets'].map(n=>request(tx.objectStore(n).getAll())));await completion;
+    const scope=complete?[...names,'assets']:names;
+    const tx=db.transaction(scope,'readonly'),completion=done(tx);
+    const values=await Promise.all(scope.map(n=>request(tx.objectStore(n).getAll())));await completion;
     return this.makeSnapshot(db, Object.fromEntries(names.map((n,i)=>[n,values[i]??[]])), complete ? values.at(-1)??[] : [], complete);
   }
   private makeSnapshot(db:IDBDatabase,rows:Record<string,TransferRecord[]>,files:any[],complete:boolean):TransferSnapshot{
@@ -65,6 +86,39 @@ export class TransferStore extends PaperDatabase {
     const assets=files.filter(r=>wanted.has(r.id)).map(r=>({...r,database:db.name,mimeType:r.id.startsWith('note-image:')?'image/png' as const:'application/pdf' as const}));
     return {format:'paperpane-backup',version:3,id:crypto.randomUUID(),createdAt:new Date().toISOString(),complete,databases:[{name:db.name,version:db.version,stores}],assets,preferences:{}};
   }
+  /** Commit one verified file at a time. Never resurrect a PDF purged during its download. */
+  async installFile(asset: TransferAsset, target: SyncTarget, source: string, edit?: string) {
+    const db = await this.open();
+    const tx = db.transaction(['documents', 'assets', 'meta'], 'readwrite', { durability: 'strict' });
+    const completion = done(tx);
+    void completion.catch(() => {});
+    try {
+      const meta = tx.objectStore('meta');
+      checkTarget((await request(meta.get('transfer-connections')))?.value, target);
+      if ((await request(meta.get('transfer-sync-source')))?.value !== source) throw new Error('同步目录已更改');
+      const image = asset.id.startsWith('note-image:');
+      if (image) {
+        if ((await request(meta.get(SYNC_EDIT)))?.value !== edit) throw new LocalEdit();
+      } else {
+        const documents = tx.objectStore('documents');
+        const doc = await request(documents.index('byHash').get(asset.sha256));
+        if (!doc || doc.file.assetId !== asset.id || doc.syncScope !== 'record-and-file') throw new LocalEdit();
+        doc.file.availability = 'local';
+        documents.put(doc);
+      }
+      target.signal?.throwIfAborted();
+      this.files.putInTransaction(tx, { id: asset.id, blob: asset.blob, sha256: asset.sha256, createdAt: asset.createdAt });
+      await completion;
+      const channel = new BroadcastChannel(image ? 'paperpane-notes' : 'paperpane-documents');
+      channel.postMessage({ type: 'restored' });
+      channel.close();
+    } catch (error) {
+      try { tx.abort(); } catch {}
+      await completion.catch(() => {});
+      throw error;
+    }
+  }
+
   /** Snapshot comparison and status writes share a transaction with every content writer. */
   async updateTransferState(update:(snapshot:TransferSnapshot,meta:TransferRecord[])=>Record<string,unknown>){
     const db=await this.open(),tx=db.transaction([...TRANSFER_STORES],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
@@ -77,7 +131,7 @@ export class TransferStore extends PaperDatabase {
     }catch(error){try{tx.abort();}catch{}await completion.catch(()=>{});throw error;}
   }
   /** `state` meta rows are written in the same transaction, so sync bookkeeping never runs ahead of or behind the data. */
-  async restore(snapshot:TransferSnapshot,expected?:TransferSnapshot,external?:TransferConflict['external'],state?:Record<string,unknown>,remove:readonly string[]=[]):Promise<TransferResult>{
+  async restore(snapshot:TransferSnapshot,expected?:TransferSnapshot,external?:TransferConflict['external'],state?:Record<string,unknown>,remove:readonly string[]=[],guard?:RestoreGuard):Promise<TransferResult>{
     const db=await this.open();
     if(snapshot.databases.length!==1||snapshot.databases[0]?.name!==db.name||snapshot.databases[0].version>db.version)throw new Error('备份数据库版本不兼容');
     const incoming=snapshot.databases[0].stores;
@@ -85,16 +139,36 @@ export class TransferStore extends PaperDatabase {
     const tx=db.transaction([...TRANSFER_STORES,'assets'],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
     try{
       const current=Object.fromEntries(await Promise.all(TRANSFER_STORES.map(async name=>[name,await request(tx.objectStore(name).getAll())] as const))) as Record<typeof TRANSFER_STORES[number], any[]>;
+      if (guard) {
+        checkTarget(current.meta.find(row => row.key === 'transfer-connections')?.value, guard);
+        if (current.meta.find(row => row.key === SYNC_EDIT)?.value !== guard.edit) throw new LocalEdit();
+      }
       const available=new Set(await request(tx.objectStore('assets').getAllKeys()));
       for(const asset of snapshot.assets)available.add(asset.id);
-      const mapping=new Map<string,string>();
-      for(const row of current.documents)if(row.file?.sha256)mapping.set('d-'+row.file.sha256,row.id);
-      for(const row of current.libraryItems)if(row.documentId){const doc=current.documents.find(d=>d.id===row.documentId);if(doc?.file?.sha256)mapping.set('i-'+doc.file.sha256,row.id);}
-      for(const row of current.libraryTags)mapping.set('t-'+encodeURIComponent(row.normalized),row.id);
+      const mapping = new Map<string, string>();
+      const documents = new Map(current.documents.map(doc => [doc.id, doc]));
+      const byHash = new Map(current.documents.filter(doc => doc.file?.sha256).map(doc => [doc.file.sha256, doc.id]));
+      const byDocument = new Map(current.libraryItems.filter(item => item.documentId).map(item => [item.documentId, item.id]));
+      const byTag = new Map(current.libraryTags.map(tag => [tag.normalized, tag.id]));
+      for (const [hash, id] of byHash) mapping.set('d-' + hash, id);
+      for (const [id, item] of byDocument) {
+        const hash = documents.get(id)?.file?.sha256;
+        if (hash) mapping.set('i-' + hash, item);
+      }
+      for (const [name, id] of byTag) mapping.set('t-' + encodeURIComponent(name), id);
 
-      for(const doc of incoming.documents??[]){const found=current.documents.find(d=>d.file?.sha256&&(d.file as any).sha256===(doc.file as any)?.sha256);if(found)mapping.set(String(doc.id),String(found.id));}
-      for(const tag of incoming.libraryTags??[]){const found=current.libraryTags.find(t=>t.normalized===tag.normalized);if(found)mapping.set(String(tag.id),String(found.id));}
-      for(const item of incoming.libraryItems??[]){const docId=mapping.get(String(item.documentId))??item.documentId;const found=current.libraryItems.find(i=>docId&&i.documentId===docId);if(found)mapping.set(String(item.id),String(found.id));}
+      for (const doc of incoming.documents ?? []) {
+        const id = byHash.get((doc.file as { sha256?: string })?.sha256);
+        if (id) mapping.set(String(doc.id), id);
+      }
+      for (const tag of incoming.libraryTags ?? []) {
+        const id = byTag.get(tag.normalized);
+        if (id) mapping.set(String(tag.id), id);
+      }
+      for (const item of incoming.libraryItems ?? []) {
+        const id = byDocument.get(mapping.get(String(item.documentId)) ?? item.documentId);
+        if (id) mapping.set(String(item.id), id);
+      }
       const result:TransferResult={imported:0,unchanged:0,conflicts:0,preserved:0,warnings:[]};
       // Rows by key: a large library would otherwise compare every row against every other.
       const keyOf=(name:string,r:any)=>String(name==='meta'||name==='libraryPreferences'?r.key:r.id);
@@ -102,17 +176,23 @@ export class TransferStore extends PaperDatabase {
       const currentBy=new Map<string,Map<string,any>>(),expectedBy=new Map<string,Map<string,any>>();
       const currentOf=(name:string)=>currentBy.get(name)??currentBy.set(name,index(name,current[name as keyof typeof current])).get(name)!;
       const expectedOf=(name:string)=>expectedBy.get(name)??expectedBy.set(name,index(name,expected?.databases[0]?.stores[name]?.map(r=>remap(r,mapping)))).get(name)!;
+      let changed = false;
       for(const [name,rows] of Object.entries(incoming))for(const original of rows){
         const portable=name==='meta'?portableMeta(original):original;if(!portable)continue;
         const row=remap(portable,mapping) as TransferRecord;
-        if(name==='documents'&&row.file){const file=row.file as any;file.availability=available.has(file.assetId)?'local':'local-missing';}
+        if(name==='documents'&&row.file){const file=row.file as any;file.availability=available.has(file.assetId)?'local':guard?.remoteFiles?.has(file.assetId)?'remote':'local-missing';}
         const key=String(name==='meta'||name==='libraryPreferences'?row.key:row.id);
         if(!key||key==='undefined')throw new Error('恢复记录缺少标识');
-        if(name==='meta'&&key.startsWith('transfer-version:')){const existing=current.meta.find(r=>r.key===key);if(!existing||String((row.value as any)?.savedAt)<String(existing.value?.savedAt))tx.objectStore('meta').put(row);continue;}
+        if(name==='meta'&&key.startsWith('transfer-version:')){const existing=currentOf('meta').get(key);if(!existing||String((row.value as any)?.savedAt)<String(existing.value?.savedAt)){tx.objectStore('meta').put(row);changed=true;}continue;}
         const old=currentOf(name).get(key);
         if(!old){tx.objectStore(name).put(durable(name,row));result.imported++;}
         else if(equal(payload(old),payload(row))){
-          if(name==='documents'&&(old.file as any)?.availability!==(row.file as any)?.availability)tx.objectStore(name).put(durable(name,row));
+          if (name === 'documents' && old.file?.availability !== (row.file as any)?.availability) {
+            // A later descriptor may make an earlier record readable. Keep the
+            // content revision intact and refresh any open library windows.
+            tx.objectStore(name).put({ ...old, file: row.file });
+            changed = true;
+          }
           result.unchanged++;
         }
         else if(expectedOf(name).has(key)&&equal(payload(expectedOf(name).get(key)),payload(old))){tx.objectStore(name).put(durable(name,row));result.imported++;}
@@ -128,25 +208,34 @@ export class TransferStore extends PaperDatabase {
         }
       }
       if(external)await this.updateExternal(tx,external);
+      if (!guard && !state) markSyncEdit(tx);
       for(const [key,value] of Object.entries(state??{}))tx.objectStore('meta').put({key,value});
       // Records another device deleted for good (sync keys, canonical ids), with their stored files.
+      const removedMeta: TransferRecord[] = [];
       for(const entity of remove){
         const [database,name,key]=entity.split('/').map(decodeURIComponent);
         if(database!==db.name||!name||!key||!TRANSFER_STORES.includes(name as any))continue;
-        const local=mapping.get(key)??key;
-        const old=current[name as keyof typeof current]?.find((r:any)=>String(name==='meta'||name==='libraryPreferences'?r.key:r.id)===local);
+        const local=remap(key,mapping) as string;
+        if (name === 'meta' && !isSyncedMeta(local)) throw new Error('云端记录不能删除本机设置');
+        const old = currentOf(name).get(local);
         if(!old)continue;
+        if (name === 'meta') removedMeta.push(old);
         tx.objectStore(name).delete(local);
-        if(name==='documents'&&old.file?.assetId&&!current.documents.some(d=>d!==old&&d.file?.assetId===old.file.assetId))tx.objectStore('assets').delete(old.file.assetId);
+        changed = true;
+        if(name==='documents'&&old.file?.assetId&&byHash.get(old.file.sha256)===old.id)tx.objectStore('assets').delete(old.file.assetId);
       }
+      if (removedMeta.length) await removeUnusedImages(tx, removedMeta);
       for(const asset of snapshot.assets){if(asset.database!==db.name)throw new Error('文件来源数据库无效');const {database,...data}=asset;tx.objectStore('assets').put(data);}
       if(!snapshot.complete)result.warnings.push('这份备份不含 PDF 和图片');
       if(snapshot.version===1)result.warnings.push('旧版备份，可能缺少部分笔记');
-      await completion;this.notify();return result;
+      guard?.signal?.throwIfAborted();
+      await completion;
+      if (!guard || result.imported || changed || snapshot.assets.length) this.notify();
+      return result;
     }catch(error){try{tx.abort();}catch{}await completion.catch(()=>{});throw error;}
   }
   async trash():Promise<{store:string;key:string;record:TransferRecord}[]>{const db=await this.open(),names=['libraryItems','libraryFolders','libraryTags','annotations'];const tx=db.transaction(names,'readonly');return (await Promise.all(names.map(async name=>(await request(tx.objectStore(name).getAll())).filter(r=>r.deletedAt||(name==='libraryItems'&&r.inLibrary===false)).map(record=>({store:name,key:String(record.id),record}))))).flat();}
-  async restoreTrash(item:{store:string;key:string;record:TransferRecord}){const db=await this.open();if(!['libraryItems','libraryFolders','libraryTags','annotations'].includes(item.store))throw new Error('回收站记录无效');const tx=db.transaction(item.store,'readwrite',{durability:'strict'}),completion=done(tx);try{const current=await request(tx.objectStore(item.store).get(item.key));if(!equal(current,item.record))throw new Error('记录已改变，请重新读取');const value={...current,deletedAt:undefined,trashBatch:undefined,...(item.store==='libraryItems'?{inLibrary:true,trashedAt:undefined}:{})};tx.objectStore(item.store).put(durable(item.store,value));await completion;this.notify();}catch(e){try{tx.abort();}catch{}await completion.catch(()=>{});throw e;}}
+  async restoreTrash(item:{store:string;key:string;record:TransferRecord}){const db=await this.open();if(!['libraryItems','libraryFolders','libraryTags','annotations'].includes(item.store))throw new Error('回收站记录无效');const tx=db.transaction([item.store,'meta'],'readwrite',{durability:'strict'}),completion=done(tx);try{const current=await request(tx.objectStore(item.store).get(item.key));if(!equal(current,item.record))throw new Error('记录已改变，请重新读取');const value={...current,deletedAt:undefined,trashBatch:undefined,...(item.store==='libraryItems'?{inLibrary:true,trashedAt:undefined}:{})};markSyncEdit(tx);tx.objectStore(item.store).put(durable(item.store,value));await completion;this.notify();}catch(e){try{tx.abort();}catch{}await completion.catch(()=>{});throw e;}}
   private async updateExternal(tx:IDBTransaction,info:NonNullable<TransferConflict['external']>){
     const entry=await request(tx.objectStore('meta').get(info.mappingKey));if(!entry)return;
     if(info.slots){entry.value.annotationKeys??={};for(const slot of info.slots){const old=entry.value.annotationKeys[slot.id];if((old?.version??0)<=info.version)entry.value.annotationKeys[slot.id]={...old,key:slot.key,version:info.version};}}
@@ -186,8 +275,6 @@ export class TransferStore extends PaperDatabase {
       if(!count){await completion;return 0;}
       // Sync keys use the same canonical identities as the sync document.
       const keys=Object.keys(flatten(canonical({format:'paperpane-backup',version:3,id:'purge',createdAt:'',complete:false,databases:[{name:db.name,version:db.version,stores:doomed}],assets:[],preferences:{}} as TransferSnapshot)));
-      const remaining=rows.meta.filter(m=>!doomed.meta?.includes(m));
-      const stillUsed=imageReferences(remaining);
       if(doomed.documents?.length){
         const deletedIds=new Set(doomed.documents.map(doc=>doc.id));
         const cache=tx.objectStore('cache'), prefix=TRANSLATION_BATCH_CACHE_PREFIX;
@@ -196,8 +283,9 @@ export class TransferStore extends PaperDatabase {
       }
       for(const [store,list] of Object.entries(doomed))for(const r of list)tx.objectStore(store).delete(store==='meta'?r.key:r.id);
       for(const doc of doomed.documents??[])if(doc.file?.assetId)tx.objectStore('assets').delete(doc.file.assetId);
-      for(const hash of imageReferences(doomed.meta??[]))if(!stillUsed.has(hash))tx.objectStore('assets').delete('note-image:'+hash);
+      if (doomed.meta) await removeUnusedImages(tx, doomed.meta);
       const queued=(rows.meta.find(m=>m.key===PURGED_KEY)?.value as string[]|undefined)??[];
+      markSyncEdit(tx);
       tx.objectStore('meta').put({key:PURGED_KEY,value:[...new Set([...queued,...keys])]});
       await completion;this.notify();return count;
     }catch(error){try{tx.abort();}catch{}await completion.catch(()=>{});throw error;}
@@ -224,7 +312,10 @@ export class TransferStore extends PaperDatabase {
   }
   /** Convert old blocking conflicts against the latest content, without overwriting later edits. */
   async migrateConflicts(){
-    const db=await this.open(),tx=db.transaction([...TRANSFER_STORES],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
+    const db = await this.open();
+    const prefix = 'transfer-conflict:';
+    if (!await request(db.transaction('meta').objectStore('meta').count(IDBKeyRange.bound(prefix, prefix + '\uffff')))) return;
+    const tx=db.transaction([...TRANSFER_STORES],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
     try{
       const meta=await request(tx.objectStore('meta').getAll());let changed=false;
       for(const entry of meta.filter(r=>r.key.startsWith('transfer-conflict:'))){
@@ -241,16 +332,19 @@ export class TransferStore extends PaperDatabase {
         if(conflict.external)await this.updateExternal(tx,conflict.external);
         tx.objectStore('meta').delete(entry.key);changed=true;
       }
-      if(changed){const state=meta.find(r=>r.key==='transfer-sync-state')?.value;if(state?.phase==='conflicts')tx.objectStore('meta').put({key:'transfer-sync-state',value:{...state,phase:'idle',message:'已同步，有另存的版本'}});}
+      if(changed){markSyncEdit(tx);const state=meta.find(r=>r.key==='transfer-sync-state')?.value;if(state?.phase==='conflicts')tx.objectStore('meta').put({key:'transfer-sync-state',value:{...state,phase:'idle',message:'已同步，有另存的版本'}});}
       await completion;if(changed)this.notify();
     }catch(e){try{tx.abort();}catch{}await completion.catch(()=>{});throw e;}
   }
   async versions():Promise<(SavedVersion&{current:unknown;paper:string;context:string})[]>{
     await this.migrateConflicts();
-    const db=await this.open(),tx=db.transaction([...TRANSFER_STORES]),completion=done(tx);
+    const db = await this.open();
+    const prefix = 'transfer-version:';
+    if (!await request(db.transaction('meta').objectStore('meta').count(IDBKeyRange.bound(prefix, prefix + '\uffff')))) return [];
+    const tx=db.transaction([...TRANSFER_STORES]),completion=done(tx);
     const rows:Record<string,any[]>=Object.fromEntries(await Promise.all(TRANSFER_STORES.map(async n=>[n,await request(tx.objectStore(n).getAll())])));await completion;
     return rows.meta!.filter(r=>r.key.startsWith('transfer-version:')).flatMap(r=>{
-      const v=r.value as SavedVersion;if(!v||typeof v.key!=='string'||typeof v.savedAt!=='string'||!TRANSFER_STORES.includes(v.store as any)||!Array.isArray(v.path)||v.path.some(p=>typeof p!=='string'||['__proto__','constructor','prototype'].includes(p))||(v.store==='meta'&&(!portableMeta({key:v.key,value:null})||v.key.startsWith('transfer-version:'))))return [];
+      const v=r.value as SavedVersion;if(!v||typeof v.key!=='string'||typeof v.savedAt!=='string'||!TRANSFER_STORES.includes(v.store as any)||!Array.isArray(v.path)||v.path.some(p=>typeof p!=='string'||['__proto__','constructor','prototype'].includes(p))||(v.store==='meta'&&(!isSyncedMeta(v.key)||v.key.startsWith('transfer-version:'))))return [];
       const record=rows[v.store]?.find(x=>String(v.store==='meta'||v.store==='libraryPreferences'?x.key:x.id)===v.key);
       const docId=record?.anchor?.documentId??record?.document?.documentId??record?.documentId??(v.key.startsWith('ai-v1:')?v.key.split(':')[1]:v.key.startsWith('notes:v1:')?v.key.split(':')[2]:undefined);
       const doc=rows.documents!.find(x=>x.id===docId);
@@ -264,7 +358,7 @@ export class TransferStore extends PaperDatabase {
     const db=await this.open(),tx=db.transaction([...TRANSFER_STORES],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
     try{
       const meta=await request(tx.objectStore('meta').getAll()),v=meta.find(r=>r.key===id)?.value as SavedVersion|undefined;
-      if(!v||!TRANSFER_STORES.includes(v.store as any)||(v.store==='meta'&&!portableMeta({key:v.key,value:null})))throw new Error('此版本不可恢复');
+      if(!v||!TRANSFER_STORES.includes(v.store as any)||(v.store==='meta'&&(!isSyncedMeta(v.key)||v.key.startsWith('transfer-version:'))))throw new Error('此版本不可恢复');
       const record=await request(tx.objectStore(v.store).get(v.key));
       const current=contentAt(record,v.path);
       if(!sameContent(current,expected)){await completion;return 'changed';}
@@ -272,6 +366,7 @@ export class TransferStore extends PaperDatabase {
       const next=replaceContent(record,v.path,v.value);
       // Removed records remain in history; using a version does not hard-delete data.
       if(next===undefined)throw new Error('已另存移除前的版本');
+      markSyncEdit(tx);
       tx.objectStore(v.store).put(durable(v.store,next));
       await completion;this.notify();return 'applied';
     }catch(e){try{tx.abort();}catch{}await completion.catch(()=>{});throw e;}

@@ -1,3 +1,4 @@
+import { markSyncEdit } from './sync-edits';
 import { PaperDatabase, importJobKey, type StoredDocument } from './database';
 import { FOLDERS, LIBRARY, PREFERENCES, TAGS, libraryDefaults, enrichItem, itemFolders } from './library-records';
 import type { LibraryFolder, LibraryItem, LibraryPatch, LibraryPreferences, LibraryQuery, LibraryRow, LibraryState, LibraryTag, LibraryTagInput, PdfBibliography } from '@/contracts/library';
@@ -30,6 +31,7 @@ function row(item: LibraryItem, document?: StoredDocument): LibraryRow {
     document: document ? { documentId: document.id, fileVersion: document.fileVersion } : item.document,
     lastReadAt: document?.lastReadAt, pageCount: document?.pageCount,
     progress: document?.position && document.pageCount ? Math.min(1, (document.position.pageIndex + document.position.offset) / document.pageCount) : undefined,
+    remotePdf: document?.file.availability === 'remote',
     hasPdf: !!document && !document.deletedAt && !['local-missing', 'remote-missing'].includes(document.file.availability),
   };
 }
@@ -47,6 +49,7 @@ export class LibraryDatabase extends PaperDatabase {
     const deviceId = device?.value ?? crypto.randomUUID();
     if (!device) tx.objectStore('meta').put({ key: 'deviceId', value: deviceId });
     const next = { ...item, revision: crypto.randomUUID(), updatedAt: new Date().toISOString() };
+    markSyncEdit(tx);
     tx.objectStore(store).put(next);
     tx.objectStore('changes').add({ entity: store === 'documents' ? 'document' : store, entityId: item.id, revision: next.revision, baseRevision: item.revision, deviceId, operation, at: next.updatedAt });
     return next;
@@ -366,6 +369,7 @@ export class LibraryDatabase extends PaperDatabase {
   async preferences(patch: Partial<LibraryPreferences>): Promise<void> {
     await this.run('readwrite', async tx => {
       const previous = await req(tx.objectStore(PREFERENCES).get('view'));
+      markSyncEdit(tx);
       tx.objectStore(PREFERENCES).put({ key: 'view', value: { ...(previous?.value ?? libraryDefaults), ...structuredClone(patch) } });
     });
   }

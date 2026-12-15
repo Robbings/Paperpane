@@ -103,7 +103,8 @@ export function LiveReaderPage() {
     onSearch:(q,options)=>owner?.reader.search(q,options),onSearchStep:direction=>owner?.reader.stepSearch(direction),onSearchClose:()=>owner?.reader.closeSearch(),
     noteLayouts:saved?.layouts??[],onNoteLayouts:layouts=>owner?.annotations?.setLayouts(layouts),
   };
-  const notice = saved?.error?.message || owner?.message || state?.error?.message || failedJob?.error?.message;
+  const retryPdf = owner?.retryPdf && !owner.document ? owner.retryPdf : undefined;
+  const notice = saved?.error?.message || (!retryPdf && owner?.message) || state?.error?.message || failedJob?.error?.message;
   useEffect(()=>{if(notice&&!saved?.error)toast.show({message:notice});},[notice,saved?.error]);
   const local=!saved?'unmodified':saved.error?'failed':saved.pending?'saving':'saved';
   const unavailable=<EmptyState icon="file" title="尚未接入" description="本轮完成 PDF 阅读、高亮和旁注保存，其余研究功能将在后续接入。"/>;
@@ -111,10 +112,10 @@ export function LiveReaderPage() {
     <ReaderShell header={{title:owner?.document?.title??'打开论文',sourceLabel:owner?.document?.sourceUrl?new URL(owner.document.sourceUrl).hostname:'本地文件',pageCount:state?.pageCount??0}}
       outline={(state?.outline??[]).filter(item=>item.pageIndex!==undefined).map(item=>({id:item.id,label:item.title,level:item.depth,pageIndex:item.pageIndex!}))} navigationPending={state?.phase!=='ready'||state?.outlineStatus==='loading'} navigationMessage={state?.outlineStatus==='generated'?'按版面自动生成，可能存在识别偏差':state?.outlineStatus==='failed'?'目录读取失败，请重新打开论文。':state?.outlineStatus==='empty'?'未识别到标题；扫描件需先进行文字识别。':undefined} renderThumbnail={renderThumbnail} onOutlineNavigate={id=>void owner?.reader.navigateOutline(id).catch(()=>report('目录位置暂不可用。'))} pageIndex={state?.position.pageIndex??0} zoomPercent={Math.round((state?.position.zoom??1)*100)}
       annotations={(saved?.items??[]).filter(row=>!row.deletedAt).map(row=>({id:row.id,kind:row.kind==='page-comment'?'comment':'highlight',highlighted:row.kind==='highlight',color:row.color,pageIndex:row.anchor.pages[0]!.pageIndex,quote:row.quote,note:row.comment}))}
-      annotationStatus={{local,sync:'unconfigured'}}
-      notes={{value:'',onChange:()=>report('整篇笔记将在后续接入。'),local:'unmodified',sync:'unconfigured'}}
+      annotationStatus={{local,sync:modelSettings.status.sync}}
+      notes={{value:'',onChange:()=>report('整篇笔记将在后续接入。'),local:'unmodified',sync:modelSettings.status.sync}}
       panelRequest={research.panelRequest}
-      panels={{...research.panels,notes:owner?.notes?<NotesEditorPanel key={owner.notes.document.documentId+owner.notes.document.fileVersion} session={owner.notes}/>:unavailable,cite:unavailable}}
+      panels={{...research.panels,notes:owner?.notes?<NotesEditorPanel key={owner.notes.document.documentId+owner.notes.document.fileVersion} session={owner.notes} sync={modelSettings.status.sync}/>:unavailable,cite:unavailable}}
       document={<>
         {external ? <EmptyState icon="file" title={external.phase==='failed'?'论文导入失败':external.phase==='permission'?'允许读取论文':`正在从 ${new URL(external.url).hostname} 导入论文`}
           description={external.error??'下载完成后自动打开。'}
@@ -123,6 +124,8 @@ export function LiveReaderPage() {
             <Button onClick={()=>void owner?.returnToOriginal()}>返回原 PDF</Button>
             {(external.phase==='permission'||external.phase==='failed')&&<Button onClick={()=>input.current?.click()}>导入本地 PDF</Button>}
           </>}/>
+          : owner?.downloading ? <ProgressBar label="正在下载 PDF" />
+          : retryPdf ? <EmptyState icon="file" title="暂时无法打开 PDF" description={owner?.message} actions={<Button onClick={()=>void owner?.open(retryPdf)}>重试</Button>}/>
           : (!state||state.phase==='empty'||state.phase==='failed')&&<EmptyState icon="file" title={state?.phase==='failed'?'无法打开 PDF':'打开一份论文'} description={state?.error?.message??owner?.message} actions={<Button onClick={()=>setOpenFiles(true)}>选择论文</Button>}/>}
         {job&&<ProgressBar label="导入论文" value={job.progress?.total?job.progress.completed/job.progress.total:undefined} detail={job.phase==='validating'?'正在校验并保存 PDF…':job.phase==='password-required'?'等待输入 PDF 密码':job.progress?`已下载 ${(job.progress.completed/1024/1024).toFixed(1)} MiB`:'正在下载 PDF…'}/>}
         {state?.phase==='loading'&&<ProgressBar label="载入 PDF" value={state.loadProgress}/>}

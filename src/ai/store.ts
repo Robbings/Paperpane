@@ -1,3 +1,4 @@
+import { markSyncEdit } from '@/data/sync-edits';
 import { defaultCards } from "./defaults";
 import { mergeRecords } from "./merge";
 import { PaperDatabase } from "@/data/database";
@@ -25,6 +26,7 @@ export class ResearchStore extends PaperDatabase {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error ?? new Error('概览设置保存失败，请重试。'));
     });
+    markSyncEdit(tx);
     tx.objectStore('meta').put({ key: OVERVIEW_TEMPLATE_KEY, value: { cards: structuredClone(cards) } });
     await done;
   }
@@ -49,6 +51,7 @@ export class ResearchStore extends PaperDatabase {
             : mergeRecords(base, value, remote)),
           revision,
         };
+        markSyncEdit(tx);
         store.put({ key, value: written });
       };
       tx.oncomplete = () => resolve(written);

@@ -1,5 +1,10 @@
 import type { TransferRecord } from '@/contracts/transfer';
 
+/** Only these durable keys can travel over WebDAV or be removed by a remote deletion. */
+export const isSyncedMeta = (key: string) =>
+  key === 'overview-template-v1' ||
+  /^(transfer-version:|notes:v1:|translation:|ai-v1:|transcription:|element-copy:|formula-plan:|zotero-map:|zotero-note:|zotero-original:)/.test(key);
+
 /** Device-local concurrency tokens and file availability are not shared content. */
 export function recordPayload(row: TransferRecord): TransferRecord {
   const value = structuredClone(row);

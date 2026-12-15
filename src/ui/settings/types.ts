@@ -292,6 +292,7 @@ export interface StatusSummary {
   syncImplemented?: boolean;
   syncConfigured?: boolean;
   syncMessage?: string;
+  syncFailedFiles?: number;
 }
 
 export type SettingsSection = 'general' | 'models' | 'translation' | 'sync' | 'about';

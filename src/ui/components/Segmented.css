@@ -34,7 +34,12 @@
   flex: 1;
 }
 
-.pp-seg__item:hover {
+.pp-seg__item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.pp-seg__item:enabled:hover {
   color: var(--pp-text);
 }
 

@@ -16,6 +16,7 @@ export function sinceText(iso: string, now = Date.now()): string {
 }
 
 function syncLine(status: StatusSummary): { text: string; tone: Tone } {
+  if (status.syncFailedFiles && status.syncMessage) return { text: status.syncMessage, tone: 'warn' };
   if (status.syncMessage) return { text: status.syncMessage, tone: status.settingsState === 'failed' ? 'danger' : status.settingsState === 'loading' ? 'busy' : 'neutral' };
   if (status.syncImplemented === false) return { text: status.syncConfigured ? '同步已配置，功能尚未接入' : '数据仅保存在本机，尚未接入同步', tone: 'neutral' };
   const since = status.lastSyncedAt ? sinceText(status.lastSyncedAt) : null;

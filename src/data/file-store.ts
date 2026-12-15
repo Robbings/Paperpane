@@ -22,6 +22,14 @@ export class IndexedDbFileStore implements FileStore {
     });
     this.putInTransaction(tx, asset); await done;
   }
+  async has(assetId: string): Promise<boolean> {
+    const db = await this.connection();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(ASSET_STORE).objectStore(ASSET_STORE).getKey(assetId);
+      request.onsuccess = () => resolve(request.result !== undefined);
+      request.onerror = () => reject(request.error);
+    });
+  }
   async read(assetId: string): Promise<Blob> {
     const db = await this.connection();
     return new Promise((resolve, reject) => {

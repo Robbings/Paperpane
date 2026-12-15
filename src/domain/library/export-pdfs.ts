@@ -1,3 +1,4 @@
+import { readSyncedFile } from '@/sync/files';
 import { zipSync } from 'fflate';
 import { AnnotationDatabase } from '@/data/annotation-database';
 import type { LibraryItem } from '@/contracts/library';
@@ -13,7 +14,7 @@ export async function exportLibraryPdfs(items: readonly LibraryItem[]) {
       if (!item.document) { missing.push(item.title); continue; }
       const doc = await db.getDocument(item.document.documentId);
       if (!doc || doc.fileVersion !== item.document.fileVersion) throw new Error(`「${item.title}」的 PDF 已改变，请重新选择`);
-      const original = await db.readFile(doc);
+      const original = await readSyncedFile(db, doc);
       const rows = (await db.load(item.document)).items.filter(row => !row.deletedAt);
       const bytes = new Uint8Array(await original.arrayBuffer());
       const name = (item.title || doc.originalFilename || 'paper').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\.pdf$/i, '').slice(0, 150) + '.pdf';

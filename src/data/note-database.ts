@@ -1,3 +1,4 @@
+import { markSyncEdit } from './sync-edits';
 import { PaperDatabase } from "./database";
 import type { DocumentRef } from "@/contracts/document";
 import type { NoteVersion } from "@/contracts/notes";
@@ -74,6 +75,7 @@ export class NoteDatabase extends PaperDatabase {
               ...keep.map((x) => structuredClone(x)),
             ],
           };
+          markSyncEdit(tx);
           store.put({ key: noteKey(ref), value: result });
           tx.objectStore("changes").add({
             entity: "notes",

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ScaffoldPage } from '@/ui/ScaffoldPage';
 import { Button, SaveStatus } from '@/ui/components';
+import { useSync } from '@/runtime/use-sync';
 import { useContract } from '@/runtime/use-contract';
 import { createDocumentService } from '@/document/service';
 import { safeFilename } from '@/document/download';
@@ -18,6 +19,7 @@ const phases: Record<ImportJob['phase'], string> = {
 };
 export function ImportPage() {
   const snapshot = useContract(owner.service);
+  const { status } = useSync();
   const [url, setUrl] = useState('');
   const [notice, setNotice] = useState('');
   const [authorizing, setAuthorizing] = useState(false);
@@ -70,13 +72,13 @@ export function ImportPage() {
       <h2>已保存论文（{snapshot.data.documents.length}）</h2>
       {snapshot.state === 'ready' && snapshot.data.documents.length === 0 && <p>还没有导入论文。</p>}
       <ul>{snapshot.data.documents.map((doc) => <li key={doc.id}>
-        <p>{doc.title} · {doc.pageCount} 页 <SaveStatus local={doc.save.local} sync={doc.save.sync} /></p>
+        <p>{doc.title} · {doc.pageCount} 页 <SaveStatus local={doc.save.local} sync={status.sync} /></p>
         {doc.lastReadAt && <p>上次阅读：第 {(doc.position?.pageIndex ?? 0) + 1} 页</p>}
         <Button onClick={() => void download(doc)}>下载已保存的 PDF</Button>
       </li>)}</ul>
       <Button onClick={() => void owner.refresh()}>刷新列表</Button>{' '}
       <Button onClick={() => void owner.clearCache().then((result) => { if (result.ok) setNotice('本机缓存已清理。'); else report(result); })}>清理本机缓存</Button>
-      <p>当前仅保存在本机，WebDAV 与完整备份功能尚未接入。卸载扩展或删除浏览器配置会移除本机数据。</p>
+      <p>卸载扩展会移除本机数据，请先在「同步与备份」里导出备份。</p>
     </section>
   </ScaffoldPage>;
 }

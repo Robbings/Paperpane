@@ -12,6 +12,8 @@
   },
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:sync": "node tests/sync-v2-extension.mjs",
+    "test:data-sync": "node tests/data-sync-extension.mjs",
     "test:reader-features": "node tests/reader-features-extension.mjs",
     "test:extension": "node tests/arxiv-extension.mjs",
     "test:pdf-extension": "node tests/pdf-extension.mjs",

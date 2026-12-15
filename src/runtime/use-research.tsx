@@ -700,7 +700,7 @@ export function useResearch(
         }
       />
     ) : (
-      <EmptyState icon="overview" title="正在读取论文" />
+      <EmptyState icon="overview" title={owner?.retryPdf ? "等待打开论文" : "正在读取论文"} />
     ),
   };
   return { panels, overlay, panelRequest, startCapture, selected, service };
