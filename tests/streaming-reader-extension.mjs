@@ -18,6 +18,11 @@ for (let i = 0; i < 16; i++) {
   sheet.drawText('We compare the two models on a small corpus of observations. Trial ' + i,
     { x: 40, y: 640 - i * 24, size: 11, font });
 }
+// Dense vector figures make consecutive fit-to-width redraws overlap.
+for (let i = 0; i < 9800; i++) {
+  const x = 30 + i % 47 * 10, y = 42 + i * 11 % 175;
+  sheet.drawLine({ start: { x, y }, end: { x: x + 8, y: y + 2 }, thickness: 0.25 });
+}
 const bytes = Buffer.from(await pdf.save());
 const formula = '$$\\frac{\\sum_{n=1}^m(x_{i,n}-\\bar{x}_i)(y_{j,n}-\\bar{y}_j)}{\\sqrt{\\sum_{n=1}^m(x_{i,n}-\\bar{x}_i)^2}\\sqrt{\\sum_{n=1}^m(y_{j,n}-\\bar{y}_j)^2}}=0.91$$';
 const count = 4;
@@ -122,6 +127,37 @@ try {
     assert(result.frames > 5 && result.complete && !result.lost);
     assert.equal(result.equations, count);
     assert(result.reverse <= 1, 'the pinned answer jumped backwards by ' + result.reverse + 'px');
+    if (mode === 'discussion') {
+      const display = page.getByRole('button', { name: '页面显示', exact: true });
+      await display.click();
+      await page.getByRole('button', { name: '适合宽度', exact: true }).click();
+      await page.keyboard.press('Escape');
+      const canvas = page.locator('.page .canvasWrapper canvas').first();
+      await canvas.waitFor();
+      await page.evaluate(() => {
+        const first = document.querySelector('.page');
+        window.canvasGaps = 0;
+        new MutationObserver(() => {
+          if (!first.querySelector('.canvasWrapper canvas')?.width) window.canvasGaps++;
+        }).observe(first, { childList: true, subtree: true });
+      });
+      const toggle = page.locator('.pp-toolbar [aria-label$="侧栏"]').first();
+      for (let i = 0; i < 2; i++) {
+        const before = await canvas.elementHandle();
+        await toggle.click();
+        await page.waitForFunction(old => !old.isConnected, before);
+        await canvas.waitFor();
+      }
+      assert.equal(await page.evaluate(() => window.canvasGaps), 0, 'blank page during sidebar resize');
+      await display.click();
+      for (const name of ['纸色', '原色']) {
+        const before = await canvas.elementHandle();
+        await page.locator('.pp-page-options__themes').getByRole('button', { name, exact: true }).click();
+        await page.waitForFunction(old => !old.isConnected, before);
+        await canvas.waitFor();
+        assert.equal(await page.evaluate(() => window.canvasGaps), 0, 'blank page during theme change');
+      }
+    }
     await page.close();
   }
 } finally {

@@ -332,7 +332,7 @@ export class PdfjsReader implements ReaderService, AnchorService {
       this.surface.style.setProperty('--page-bg-color',colors?.background??'#ffffff');
       for(let i=0;i<this.viewer.pagesCount;i++){
         const page=this.viewer.getPageView(i);
-        page.reset({keepAnnotationLayer:true,keepAnnotationEditorLayer:true,keepTextLayer:true});
+        page.reset({keepAnnotationLayer:true,keepAnnotationEditorLayer:true,keepTextLayer:true,keepCanvasWrapper:true});
       }
       this.viewer.update();
     }
