@@ -1,3 +1,5 @@
+import { markModelEdit } from '@/data/model-edits';
+import { markSyncEdit } from '@/data/sync-edits';
 import { defaultCards } from "./defaults";
 import { mergeRecords } from "./merge";
 import { PaperDatabase } from "@/data/database";
@@ -17,6 +19,9 @@ export class ResearchStore extends PaperDatabase {
     const record: ResearchRecord = stored ?? emptyRecord();
     if (Array.isArray(template?.cards)) record.cards = structuredClone(template.cards);
     else if (!record.cards.length) record.cards = structuredClone(defaultCards);
+    else for (const card of record.cards) {
+      if (!card.prompt && card.builtIn) card.prompt = defaultCards.find(c => c.id === card.id)?.prompt ?? '';
+    }
     return record;
   }
   async saveOverviewTemplate(cards: ResearchRecord['cards']) {
@@ -25,6 +30,7 @@ export class ResearchStore extends PaperDatabase {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error ?? new Error('概览设置保存失败，请重试。'));
     });
+    markModelEdit(tx);
     tx.objectStore('meta').put({ key: OVERVIEW_TEMPLATE_KEY, value: { cards: structuredClone(cards) } });
     await done;
   }
@@ -49,6 +55,7 @@ export class ResearchStore extends PaperDatabase {
             : mergeRecords(base, value, remote)),
           revision,
         };
+        markSyncEdit(tx);
         store.put({ key, value: written });
       };
       tx.oncomplete = () => resolve(written);

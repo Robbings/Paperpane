@@ -1248,7 +1248,7 @@ export class ResearchService implements ConversationService {
       route = this.view.features.find((f) => f.feature === "overview");
     if (route?.enabled === false) return;
     const selectedModel = this.view.models.find((m) => m.id === modelId);
-    const signature = JSON.stringify({
+    const legacySignature = JSON.stringify({
       extraction: this.paper.version,
       cards: this.record.cards.map(({ id, prompt, output, schema }) => ({
         id,
@@ -1267,7 +1267,10 @@ export class ResearchService implements ConversationService {
       reasoning: route?.reasoning,
       language: this.preferences.answerLanguage,
     });
-    const completed = () => this.record.overviews.some(r => r.signature === signature &&
+    const fingerprint = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(legacySignature));
+    const signature = 'sha256:' + Array.from(new Uint8Array(fingerprint), b => b.toString(16).padStart(2, '0')).join('');
+    if (this.disposed || this.leaving || this.controllers.has('overview')) return;
+    const completed = () => this.record.overviews.some(r => (r.signature === signature || r.signature === legacySignature) &&
       this.record.cards.filter(c => c.visible).every(c => r.results[c.id]?.state === 'completed'));
     if (!force && completed()) {
       await this.syncLibraryMetadata(); return;

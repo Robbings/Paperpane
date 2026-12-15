@@ -429,7 +429,7 @@ export function ModelsSection({
               </SettingRow>
               <SettingRow
                 label="API 密钥"
-                hint="密钥仅保存在本机，不回填已保存的值。留空保留原密钥；清除后需保存生效。"
+                hint="留空保留原密钥。模型同步会按所选方式上传密钥。"
               >
                 <div className="pp-model-detail-key">
                   <TextField

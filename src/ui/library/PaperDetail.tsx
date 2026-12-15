@@ -215,8 +215,8 @@ export function PaperDetail(props: PaperDetailProps) {
       </div>
 
       <div className="pp-lib-detail__actions">
-        <Button variant="primary" icon="file" disabled={!paper.hasPdf} onClick={() => props.onOpen(paper.id, false)}>
-          {paper.hasPdf ? '打开阅读' : '还没有 PDF'}
+        <Button variant="primary" icon={paper.remotePdf ? 'download' : 'file'} disabled={!paper.hasPdf} onClick={() => props.onOpen(paper.id, false)}>
+          {paper.remotePdf ? '下载并打开' : paper.hasPdf ? '打开阅读' : '还没有 PDF'}
         </Button>
         <Button variant="quiet" icon="openExternal" disabled={!paper.hasPdf} onClick={() => props.onOpen(paper.id, true)}>
           新标签页

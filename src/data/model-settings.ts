@@ -7,9 +7,11 @@ import type { EndpointDraft } from '@/ui/settings/types';
 import { PaperDatabase } from './database';
 import type { SettingsView, SettingsDraft, SaveSettingsResult } from '@/ui/settings/types';
 import { runtimeProblems } from '@/ui/settings/sections/AdvancedSection';
+import { markModelEdit } from './model-edits';
+import { emptySettings } from './model-defaults';
+export { emptySettings };
 const KEY='modelSettings-v1';
 const TRANSLATION_KEY='translation-api:';
-export const emptySettings:SettingsView={revision:'empty',endpoints:[],models:[],defaultModelId:null,features:[],prompts:[],runtime:{timeoutSec:120,concurrency:3,maxOutputTokens:null},sync:{enabled:false,webdavUrl:'',username:'',hasPassword:false,uploadPdfs:true}};
 interface Record {view:SettingsView;keys: {[endpointId:string]:string}}
 const request=<T>(r:IDBRequest<T>)=>new Promise<T>((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);});
 export class ModelSettingsStore extends PaperDatabase {
@@ -42,7 +44,7 @@ export class ModelSettingsStore extends PaperDatabase {
         const view:SettingsView={...structuredClone(rest),revision:crypto.randomUUID(),endpoints:endpoints.map(({key:_key,hadKey:_had,...e})=>({...e,baseUrl:endpointUrl(e.baseUrl),hasKey:!!keys[e.id]})),translationApis:(translationApis??[]).map(({secret:_secret,hadSecret:_had,...api})=>({...structuredClone(api),hasSecret:!!keys[TRANSLATION_KEY+api.id]})),sync:{...old.view.sync,...sync,hasPassword:old.view.sync.hasPassword}};
         // This slice does not implement or persist WebDAV secret edits.
         delete (view.sync as unknown as {[key:string]:unknown}).password;delete (view.sync as unknown as {[key:string]:unknown}).hadPassword;
-        store.put({key:KEY,value:{view,keys}});result={ok:true,value:view};
+        markModelEdit(tx);store.put({key:KEY,value:{view,keys}});result={ok:true,value:view};
       };
       tx.oncomplete=()=>resolve(result);tx.onabort=()=>resolve({ok:false,reason:'save-failed',message:'模型设置没有保存，请检查本机存储空间。'});
     });

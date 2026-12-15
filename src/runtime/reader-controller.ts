@@ -1,3 +1,4 @@
+import { readSyncedFile } from '@/sync/files';
 import { NoteSession } from '@/domain/notes/session';
 import { NoteDatabase } from '@/data/note-database';
 import { markdownWork } from '@/domain/notes/assets';
@@ -54,6 +55,8 @@ export class ReaderController {
   document?: StoredDocument;
   originalPdfUrl?: string;
   message = '';
+  downloading?: AbortController;
+  retryPdf?: string;
   externalImport?: ExternalImport;
   private started = false;
   private stopping = false;
@@ -222,7 +225,14 @@ export class ReaderController {
     try {
       const doc = await this.db.resolveReaderDocument(id);
       if (!doc) throw new Error('文献没有可读取的 PDF，请先在文献库关联原文件。');
-      const blob = await this.db.readFile(doc);
+      this.retryPdf = undefined;
+      if (doc.file.availability === 'remote') {
+        this.message = '';
+        this.downloading = new AbortController();
+        this.update();
+      }
+      const blob = await readSyncedFile(this.db, doc, this.downloading?.signal);
+      this.downloading = undefined;
       if (this.disposed || epoch !== this.epoch) return;
       // The old view remains owned and subscribed until its last save confirms release.
       await this.annotations?.flush();
@@ -258,7 +268,13 @@ export class ReaderController {
           await closeImportedPdf(browserSource).catch(() => {}); // The original tab may already have closed or navigated.
         }
       }
-    } catch (error) { if (!this.disposed && epoch === this.epoch) this.report(error instanceof Error ? error.message : '无法打开 PDF'); }
+    } catch (error) {
+      if (!this.disposed && epoch === this.epoch) {
+        if (this.downloading) this.retryPdf = id;
+        this.downloading = undefined;
+        this.report(error instanceof Error ? error.message : '无法打开 PDF');
+      }
+    }
     finally { this.releaseDocumentChange(); }
   }
   /** A comment on the selected text, without a highlight; a colour can be added later. */
@@ -348,6 +364,7 @@ export class ReaderController {
       this.stopping = false; this.releaseDocumentChange(); return false;
     }
     window.removeEventListener('beforeunload', this.beforeUnload);
+    this.downloading?.abort();
     this.disposed=true; this.epoch++; this.cleanups.forEach(fn=>fn()); this.unsubscribeAnnotations?.();this.unsubscribeNotes?.(); this.imports.dispose();
     await Promise.all([this.annotations?.dispose(),this.reading?.dispose(),this.reader.dispose()]); await this.db.close(); this.releaseDocumentChange(); return true;
   }

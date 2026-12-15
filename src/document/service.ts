@@ -189,7 +189,18 @@ export function createDocumentService(database = new PaperDatabase(), options: {
   };
   return {
     service, refresh,
-    async readFile(ref) { try { return success(await database.readFile(ref)); } catch (error) { return { ok: false, error: importError(error) }; } },
+    async readFile(ref) {
+      try {
+        const row = snapshot.data.documents.find(doc => doc.id === ref.documentId && doc.fileVersion === ref.fileVersion);
+        if (row?.file.availability === 'remote') {
+          const { readSyncedFile } = await import('@/sync/files');
+          return success(await readSyncedFile(database, row));
+        }
+        return success(await database.readFile(ref));
+      } catch (error) {
+        return { ok: false, error: importError(error) };
+      }
+    },
     async clearCache() { try { await database.clearCache(); return success(undefined); } catch (error) { return { ok: false, error: importError(error) }; } },
     getImportReceipt: (id) => { const receipt = receipts.get(id); return receipt ? structuredClone(receipt) : undefined; },
     dispose() {

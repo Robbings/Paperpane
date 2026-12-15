@@ -1,5 +1,5 @@
 import type { TransferSnapshot, TransferRecord } from '@/contracts/transfer';
-import { recordPayload } from '@/transfer/records';
+import { isSyncedMeta, recordPayload } from '@/transfer/records';
 import type { EntityMap } from './merge';
 export interface SyncManifest {format:'paperpane-sync';version:1|2|3;generation:string;createdAt:string;records:EntityMap;assets:Omit<TransferSnapshot['assets'][number],'blob'>[]}
 /** Canonical document identities converge independently imported copies of the same PDF. */
@@ -20,16 +20,20 @@ export function canonical(snapshot:TransferSnapshot):TransferSnapshot{
 export function flatten(snapshot:TransferSnapshot):EntityMap{
   const records:EntityMap={};for(const db of snapshot.databases)for(const [store,rows] of Object.entries(db.stores))for(const row of rows){
     const key=String(store==='meta'||store==='libraryPreferences'?row.key:row.id);
-    // Interface/model configuration stays device-local during automatic sync. Backups retain its redacted copy.
-    if(store==='meta'&&['modelSettings-v1','readerPreferences'].includes(key))continue;
+    // Model configuration has a separate, optionally encrypted transport.
+    if(store==='meta'&&(!isSyncedMeta(key)||key==='overview-template-v1'))continue;
     records[[db.name,store,key].map(encodeURIComponent).join('/')]=recordPayload(row);
   }return records;
 }
 export function inflate(manifest:SyncManifest,template:TransferSnapshot):TransferSnapshot{
-  const stores:Record<string,TransferRecord[]>={};
-  for(const [id,row] of Object.entries(manifest.records)){
-    const [database,store,key]=id.split('/').map(decodeURIComponent);if(database!==template.databases[0]?.name||!store||!key)throw new Error('远程记录标识无效');
-    (stores[store]??=[]).push(row);
+  const stores: Record<string, TransferRecord[]> = Object.create(null);
+  for (const [id, row] of Object.entries(manifest.records)) {
+    const parts = id.split('/').map(decodeURIComponent);
+    const [database, store, key] = parts;
+    const actual = store === 'meta' || store === 'libraryPreferences' ? row?.key : row?.id;
+    if (parts.length !== 3 || database !== template.databases[0]?.name || !store || !key || actual !== key ||
+        (store === 'meta' && !isSyncedMeta(key))) throw new Error('远程记录标识无效');
+    (stores[store] ??= []).push(row);
   }
   return {...template,version:manifest.version,id:manifest.generation,createdAt:manifest.createdAt,databases:[{...template.databases[0]!,stores}],assets:[]};
 }

@@ -1,3 +1,4 @@
+import { markSyncEdit } from './sync-edits';
 import type { DocumentRecord, DocumentRef, ReadingPosition } from '../contracts/document';
 import { IndexedDbFileStore } from './file-store';
 import { itemFromDocument, enrichItem, LIBRARY, FOLDERS, TAGS, PREFERENCES } from './library-records';
@@ -109,6 +110,7 @@ export class PaperDatabase {
     const done = completion(tx);
     // Requests below are enqueued synchronously or in IDB callbacks, never after non-IDB awaits.
     let receipt: ImportReceipt | undefined;
+    markSyncEdit(tx);
     const docs = tx.objectStore(DOCUMENTS);
     const meta = tx.objectStore(META);
     const deviceRequest = meta.get('deviceId');
@@ -212,6 +214,7 @@ export class PaperDatabase {
           problem = new StorageFault('invalid', '阅读位置无效'); tx.abort(); return;
         }
         const at = new Date().toISOString(); const revision = crypto.randomUUID();
+        markSyncEdit(tx, 'position');
         tx.objectStore(DOCUMENTS).put({ ...doc, revision, updatedAt: at, lastReadAt: at, position: structuredClone(position), save: { local: 'saved', sync: doc.save.sync === 'unconfigured' ? 'unconfigured' : 'pending' } });
         tx.objectStore(CHANGES).add({ entity: 'document', entityId: doc.id, revision, deviceId, operation: 'upsert', at } satisfies Change);
       };

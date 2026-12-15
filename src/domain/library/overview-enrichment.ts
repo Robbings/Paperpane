@@ -21,7 +21,7 @@ export function createOverviewEnrichment(database: LibraryDatabase, library: Lib
       // Query the whole library: newly imported papers may be outside the current
       // folder/filter or beyond the first visible page.
       const rows = await database.query(queryDefaults, Number.MAX_SAFE_INTEGER);
-      const item = rows.items.find(item => item.hasPdf && item.document &&
+      const item = rows.items.find(item => item.hasPdf && !item.remotePdf && item.document &&
         (!item.abstract || !item.tagIds.length) && !attempted.has(`${item.id}:${item.document.fileVersion}`));
       if (!item?.document || disposed) return;
       found = true;

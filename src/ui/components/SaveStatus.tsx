@@ -37,7 +37,8 @@ const simulatedPart = { text: '演示内容，不会保存', tone: 'warn' as Ton
 
 /** Local save and remote sync are always shown separately; unsynced work is never called backed up. */
 export function SaveStatus({ local, sync, simulated, className }: SaveStatusProps) {
-  const parts = simulated ? [simulatedPart] : [localText[local], syncText[sync]].filter((part) => part !== null);
+  const unsaved = local === 'editing' || local === 'saving' || local === 'failed';
+  const parts = simulated ? [simulatedPart] : [localText[local], syncText[unsaved && sync === 'synced' ? 'pending' : sync]].filter((part) => part !== null);
   const status = (
     <span role="status" aria-live="polite" className={className ? `pp-status ${className}` : 'pp-status'} tabIndex={simulated ? 0 : undefined}>
       {parts.map((part, index) => (

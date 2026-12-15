@@ -32,7 +32,7 @@ export interface ReadingPosition {
   /** Missing on older records means a fixed zoom. */
   zoomMode?: 'manual' | 'width';
 }
-export type FileAvailability = 'local' | 'uploading' | 'uploaded' | 'remote-missing' | 'local-missing';
+export type FileAvailability = 'local' | 'uploading' | 'uploaded' | 'remote-missing' | 'local-missing' | 'remote';
 export interface DocumentRecord extends RecordStamp, DocumentRef {
   title: string; sourceUrl?: string; pageCount?: number;
   file: { assetId: Id; sha256?: string; availability: FileAvailability };

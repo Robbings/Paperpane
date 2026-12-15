@@ -1,3 +1,4 @@
+import { markSyncEdit } from './sync-edits';
 import { LibraryDatabase } from './library-database';
 import type { LibraryItem } from '@/contracts/library';
 import { collectionPlan, type ImportDestination } from '@/zotero/catalog';
@@ -13,7 +14,7 @@ export class ZoteroMappings extends LibraryDatabase{
   async fileImported(itemId:string,userId:string,collectionKeys:readonly string[],destination:ImportDestination){
     if(destination.kind==='folder'){await this.move([itemId],destination.folderId);return;}
     const plan=collectionPlan(userId,destination.collections,collectionKeys);
-    const db=await this.open(),tx=db.transaction(['libraryFolders','libraryItems'],'readwrite',{durability:'strict'});
+    const db=await this.open(),tx=db.transaction(['libraryFolders','libraryItems','meta'],'readwrite',{durability:'strict'});
     const completion=new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error??new Error('目录保存失败'));});void completion.catch(()=>{});
     try{
       const item=await request(tx.objectStore('libraryItems').get(itemId)) as LibraryItem|undefined;if(!item)throw new Error('导入的论文已不存在');
@@ -23,13 +24,14 @@ export class ZoteroMappings extends LibraryDatabase{
         if(!previous||previous.deletedAt)tx.objectStore('libraryFolders').put({...folder,createdAt:previous?.createdAt??now,updatedAt:now,revision:crypto.randomUUID()});
       }
       const folders=[...new Set([...plan.memberships,...itemFolders(item)])];
+      markSyncEdit(tx);
       tx.objectStore('libraryItems').put({...item,folderId:folders[0]??null,folderIds:folders.slice(1),revision:crypto.randomUUID(),updatedAt:now});
       await completion;
     }catch(e){try{tx.abort();}catch{}await completion.catch(()=>{});throw e;}
   }
   async link(userId:string,itemId:string):Promise<ZoteroLink|undefined>{const db=await this.open();return (await request(db.transaction('meta').objectStore('meta').get(`zotero-map:${userId}:${itemId}`)))?.value;}
   async saveLink(userId:string,itemId:string,value:ZoteroLink){await this.saveRecord(`zotero-map:${userId}:${itemId}`,value);}
-  async saveRecord(key:string,value:unknown){const db=await this.open(),tx=db.transaction('meta','readwrite',{durability:'strict'});tx.objectStore('meta').put({key,value});await new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error);});}
+  async saveRecord(key:string,value:unknown){const db=await this.open(),tx=db.transaction('meta','readwrite',{durability:'strict'});markSyncEdit(tx);tx.objectStore('meta').put({key,value});await new Promise<void>((ok,no)=>{tx.oncomplete=()=>ok();tx.onabort=()=>no(tx.error);});}
   async tagLabels(ids:readonly string[]){const db=await this.open();const values=await request(db.transaction('libraryTags').objectStore('libraryTags').getAll());return values.filter(v=>ids.includes(v.id)&&!v.deletedAt).map(v=>v.label as string);}
   async rawItem(id:string):Promise<LibraryItem|undefined>{const db=await this.open();return request(db.transaction('libraryItems').objectStore('libraryItems').get(id));}
   async imported(key:string):Promise<LibraryItem|undefined>{const db=await this.open();return request(db.transaction('libraryItems').objectStore('libraryItems').index('byBibliographyKey').get(key));}

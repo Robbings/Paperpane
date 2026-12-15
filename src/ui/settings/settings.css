@@ -150,7 +150,7 @@
   line-height: var(--pp-leading-body);
 }
 
-.pp-set-group__rows > * + * {
+.pp-set-group__rows > * + :where(:not(dialog)) {
   border-top: 0.5px solid var(--pp-hairline);
 }
 
@@ -672,6 +672,19 @@
   width: 300px;
 }
 
+/* Leave room for each label even with a long DAV address or a narrow window. */
+.pp-settings__content:has([data-tour='webdav']) .pp-set-row__control {
+  max-width: calc(100% - 92px);
+}
+
+.pp-settings__content:has([data-tour='webdav']) .pp-set-row__control > .pp-field {
+  min-width: 0;
+}
+
+[data-tour='webdav'] .pp-set-row__error {
+  overflow-wrap: anywhere;
+}
+
 /* A value read back in a row, before its buttons. */
 .pp-set-value {
   max-width: 260px;
@@ -801,7 +814,7 @@
 }
 
 /* Saved versions: a list on the left, the two sides compared on the right. */
-.pp-saved-versions { display:grid; grid-template-columns:200px minmax(0,1fr); gap:16px; min-height:min(360px,50vh); }
+.pp-saved-versions { display:grid; grid-template-columns:200px minmax(0,1fr); gap:16px; }
 .pp-saved-versions nav { display:flex; flex-direction:column; gap:2px; max-height:55vh; overflow:auto; }
 .pp-saved-version-item { display:flex; flex-direction:column; gap:2px; width:100%; padding:8px 10px; border:0; border-radius:var(--pp-radius-control); background:transparent; color:var(--pp-text); text-align:left; overflow-wrap:anywhere; }
 .pp-saved-version-item:hover { background:var(--pp-fill-hover); }
@@ -873,4 +886,21 @@
   color: var(--pp-text-2);
   font-size: var(--pp-text-xs);
   font-weight: var(--pp-weight-semibold);
+}
+
+.pp-model-sync {
+  display: grid;
+  gap: var(--pp-space-3);
+  overflow-wrap: anywhere;
+  padding: 2px;
+}
+.pp-model-sync__trust {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pp-model-sync__notice {
+  color: var(--pp-warn, var(--pp-text-2));
+  font-size: var(--pp-text-sm);
+  line-height: var(--pp-leading-body);
 }

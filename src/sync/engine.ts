@@ -1,3 +1,4 @@
+import { SYNC_EDIT } from '@/data/sync-edits';
 import { TransferStore } from '@/data/transfer-store';
 import { ConnectionStore } from './settings';
 import { WebDavClient, DavError } from './webdav-client';
@@ -71,7 +72,7 @@ export async function synchronize(signal:AbortSignal,options:{store?:TransferSto
         const pending=stable(flatten(canonical(snapshot)))!==stable(manifest.records);
         return {
           'transfer-sync-baseline':{url:client.base.href+'|'+connection.username,manifest},
-          'transfer-sync-state':pending?{...previous,phase:'idle',message:'还有改动待同步'}:{phase:'success',lastSuccess:new Date().toISOString(),message:'已同步'},
+          'transfer-sync-state':pending?{...previous,phase:'idle',message:'还有改动待同步'}:{phase:'success',verifiedEdit:meta.find(r=>r.key===SYNC_EDIT)?.value,lastSuccess:new Date().toISOString(),message:'已同步'},
         };
       });
     }catch(error){if(error instanceof DavError&&error.status===412&&attempt<2){signal.throwIfAborted();return run(attempt+1);}await connections.write('transfer-sync-state',{...previous,phase:'failed',message:error instanceof Error?error.message:'同步失败'});throw error;}

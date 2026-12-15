@@ -4,14 +4,15 @@ import { requestImportOrigin } from '@/document/permissions';
 import { useSync } from '@/runtime/use-sync';
 import { useTransfer } from '@/runtime/use-transfer';
 import { cloudBackups, downloadCloudBackup, uploadCloudBackup } from '@/sync/cloud-backup';
-import { synchronizeV2 } from '@/sync/v2/engine';
-import { ConnectionStore, zoteroFileStorage, type ZoteroFileStorage } from '@/sync/settings';
-import { WebDavClient } from '@/sync/webdav-client';
+import { requestSync } from '@/sync/triggers';
+import { ConnectionStore, zoteroFileStorage, type PdfMode, type ZoteroFileStorage } from '@/sync/settings';
+import { WebDavClient, syncError } from '@/sync/webdav-client';
 import { ZoteroClient } from '@/zotero/client';
 import { SettingGroup, SettingRow } from '../SettingRow';
 import { sinceText } from '../StatusLine';
 import { SyncConflicts } from '../SyncConflicts';
 import { SyncTrash } from '../SyncTrash';
+import { ModelSync } from './ModelSync';
 import { ZoteroDiscovery } from './ZoteroDiscovery';
 import { ZoteroSetupSteps } from '@/ui/library/ZoteroSetupSteps';
 
@@ -28,74 +29,94 @@ function Badge({ tone, children }: { tone: 'ok' | 'warn' | 'busy' | 'idle'; chil
   );
 }
 
-/** WebDAV: connect, then sync now or automatically. */
+const jianguoyun = 'https://dav.jianguoyun.com/dav/';
+
+function PdfDownloads({ value, disabled, onChange }: { value: PdfMode; disabled: boolean; onChange: (value: PdfMode) => void }) {
+  return (
+    <SettingRow label="PDF 下载" hint="按需下载只在打开或导出时取回原件，已下载的文件会保留">
+      <Segmented
+        label="PDF 下载"
+        size="sm"
+        disabled={disabled}
+        value={value}
+        options={[{ value: 'on-demand', label: '按需' }, { value: 'all', label: '全部' }]}
+        onChange={onChange}
+      />
+    </SettingRow>
+  );
+}
+
+/** The page owns only the connection probe. Background jobs survive navigation. */
 function WebDavGroup() {
   const { connections, state } = useSync();
   const dav = connections.dav;
+  const generation = dav?.generation ?? 'legacy';
   const [editing, setEditing] = useState(false);
   const [url, setUrl] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState<'connect' | 'sync' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [modelOffer, setModelOffer] = useState<string>();
+  const [offer, setOffer] = useState<string>();
+  const [mode, setMode] = useState<PdfMode>('on-demand');
   const controller = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => {
-    if (dav) {
-      setUrl(dav.url);
-      setUsername(dav.username);
-    }
-  }, [dav?.url, dav?.username]);
+
+  const edit = (open: boolean) => {
+    setEditing(open);
+    setUrl(dav?.url ?? '');
+    setUsername(dav?.username ?? '');
+    setPassword('');
+  };
 
   const connect = async () => {
-    const access = requestImportOrigin(url);
-    setBusy('connect');
+    const address = url.trim(), user = username.trim();
+    setBusy(true);
     const db = new ConnectionStore();
     const abort = new AbortController();
     controller.current = abort;
     try {
-      if (!(await access)) throw new Error('没有获得 WebDAV 访问权限');
+      if (!(await requestImportOrigin(address))) throw new Error('没有获得 WebDAV 访问权限');
       const old = await db.dav();
-      const secret = password || (old?.url === url && old.username === username ? old.password : '');
+      const same = old?.url === address && old.username === user;
+      const secret = password || (same ? old.password : '');
       if (!secret) throw new Error('请输入 WebDAV 密码');
-      const connection = { url, username, password: secret };
-      const capability = await new WebDavClient(connection).probe(abort.signal);
-      await db.saveDav(connection, capability.conditional, dav?.automatic ?? false);
+      const connection = { url: address, username: user, password: secret };
+      await new WebDavClient(connection).probe(abort.signal, false);
+      abort.signal.throwIfAborted();
+      const automatic = same && !!dav?.automatic;
+      const next = await db.saveDav(connection, false, automatic, same ? dav?.pdfs : 'on-demand');
       setPassword('');
       setEditing(false);
-      done('WebDAV 已连接');
+      setMode('on-demand');
+      if (!same) setModelOffer(next);
+      await requestSync('configure', { start: automatic, generation: next });
+      if (same) done('WebDAV 已连接');
     } catch (error) {
-      failed(error, '连接失败');
+      if (!abort.signal.aborted) failed(new Error(syncError(error)), '连接失败');
     } finally {
       await db.close();
       controller.current = undefined;
-      setBusy(null);
+      setBusy(false);
     }
   };
-  const sync = async () => {
-    setBusy('sync');
-    const abort = new AbortController();
-    controller.current = abort;
-    try {
-      const report = await synchronizeV2(abort.signal);
-      done(report.versions ? `同步完成，另存了 ${report.versions} 个版本` : '同步完成');
-    } catch (error) {
-      if (!abort.signal.aborted) failed(error, '同步失败');
-    } finally {
-      controller.current = undefined;
-      setBusy(null);
-    }
-  };
-  const automatic = async (value: boolean) => {
+
+  const update = async (patch: { automatic?: boolean; pdfs?: PdfMode }) => {
     const db = new ConnectionStore();
+    setBusy(true);
     try {
-      const connection = await db.dav();
-      if (connection) await db.saveDav(connection, !!dav?.conditional, value);
+      await db.setSyncOptions(generation, patch);
+      setOffer(undefined);
+      await requestSync('configure', { generation, start: patch.automatic ?? dav?.automatic });
     } catch (error) {
       failed(error, '没能保存');
     } finally {
       await db.close();
+      setBusy(false);
     }
   };
+
   const disconnect = async () => {
     const db = new ConnectionStore();
     try {
@@ -103,6 +124,7 @@ function WebDavGroup() {
       setUrl('');
       setUsername('');
       setPassword('');
+      await requestSync('configure');
     } catch (error) {
       failed(error, '没能断开');
     } finally {
@@ -110,23 +132,44 @@ function WebDavGroup() {
     }
   };
 
-  const running = busy === 'sync' || state.phase === 'running';
-  const badge = !dav ? (
-    <Badge tone="idle">未连接</Badge>
-  ) : running ? (
-    <Badge tone="busy">同步中</Badge>
-  ) : state.phase === 'failed' ? (
-    <Badge tone="warn">同步失败</Badge>
-  ) : (
-    <Badge tone="ok">已连接</Badge>
-  );
+  const cancel = async () => {
+    setCancelling(true);
+    const db = new ConnectionStore();
+    // Interrupt network I/O immediately. The local revocation also works
+    // when the worker cannot service messages or has already been evicted.
+    const { job } = state;
+    const interrupt = requestSync('cancel', { generation, job });
+    void interrupt.catch(() => {});
+    try {
+      if (job) await db.cancelSync(generation, job);
+      else await interrupt;
+    } catch (error) {
+      failed(error, '没能取消同步');
+    } finally {
+      await db.close();
+      setCancelling(false);
+    }
+  };
+
+  const running = state.phase === 'running';
+  const problem = state.phase === 'failed' || state.phase === 'partial';
+  const badge = !dav ? <Badge tone="idle">未连接</Badge>
+    : running ? <Badge tone="busy">同步中</Badge>
+    : problem ? <Badge tone="warn">{state.phase === 'partial' ? `${state.failedFiles} 个附件待重试` : '同步失败'}</Badge>
+    : state.phase === 'success' ? <Badge tone="ok">已同步</Badge>
+    : <Badge tone="idle">已连接</Badge>;
+  const last = state.lastSuccess ? sinceText(state.lastSuccess) : '尚未同步';
+  const next = problem && dav?.automatic && state.retryAt
+    ? new Date(state.retryAt).toLocaleTimeString('zh-CN', { hour12: false }) : undefined;
+  const status = running || (state.phase === 'idle' && state.message) ? state.message
+    : next ? `${next} 自动重试` : problem && state.lastSuccess ? `上次成功 ${last}` : last;
 
   return (
     <SettingGroup title="WebDAV 同步" actions={badge} tour="webdav">
       {!dav || editing ? (
         <>
-          <SettingRow label="地址">
-            <TextField label="WebDAV 地址" hideLabel placeholder="https://dav.example.com/paperpane" value={url} onChange={setUrl} />
+          <SettingRow label="地址" hint={/^http:/i.test(url.trim()) ? 'HTTP 不加密传输，账号、密码和同步内容可能被读取。' : '填写 WebDAV 根地址，纸间会创建 paperpane 目录'}>
+            <TextField label="WebDAV 地址" hideLabel placeholder="https://dav.example.com/" value={url} onChange={setUrl} />
           </SettingRow>
           <SettingRow label="用户名">
             <TextField label="WebDAV 用户名" hideLabel value={username} onChange={setUsername} />
@@ -139,19 +182,17 @@ function WebDavGroup() {
               autoComplete="new-password"
               value={password}
               onChange={setPassword}
-              placeholder={dav?.hasPassword ? '已设置，留空保持不变' : ''}
+              placeholder={dav?.hasPassword && url === dav.url && username === dav.username ? '留空保持不变' : url === jianguoyun ? '坚果云应用密码' : ''}
             />
           </SettingRow>
           <div className="pp-set-actions">
-            {busy === 'connect' && <ProgressBar label="正在连接" />}
-            {editing && (
-              <Button size="sm" variant="quiet" disabled={!!busy} onClick={() => setEditing(false)}>
-                取消
-              </Button>
+            {busy && <ProgressBar label="正在连接" />}
+            {editing ? (
+              <Button size="sm" variant="quiet" disabled={busy} onClick={() => edit(false)}>取消</Button>
+            ) : !url && (
+              <Button size="sm" variant="quiet" disabled={busy} onClick={() => setUrl(jianguoyun)}>使用坚果云</Button>
             )}
-            <Button size="sm" variant="primary" disabled={!!busy || !url.trim()} onClick={() => void connect()}>
-              连接
-            </Button>
+            <Button size="sm" variant="primary" disabled={busy || !url.trim()} onClick={() => void connect()}>连接</Button>
           </div>
         </>
       ) : (
@@ -161,32 +202,44 @@ function WebDavGroup() {
               {dav.username ? `${dav.username} · ` : ''}
               {dav.url.replace(/^https?:\/\//, '')}
             </span>
-            <Button size="sm" variant="quiet" disabled={running} onClick={() => setEditing(true)}>
-              修改
+            <Button size="sm" variant="quiet" disabled={busy || running} onClick={() => edit(true)}>修改</Button>
+            <Button size="sm" variant="quiet" disabled={busy || running} onClick={() => void disconnect()}>断开</Button>
+          </SettingRow>
+          <SettingRow label="立即同步" hint="自动合并各设备的改动，同一处的不同改动另存为版本" error={problem ? state.message : undefined}>
+            <span className="pp-set-value" role="status">{status}</span>
+            <Button
+              size="sm"
+              variant={running ? 'quiet' : 'plain'}
+              disabled={running ? cancelling : busy}
+              onClick={() => running ? void cancel() : void requestSync('manual', { generation }).catch(e => failed(e, '同步失败'))}
+            >
+              {running ? (cancelling ? '取消中…' : '取消') : problem ? '重试' : '同步'}
             </Button>
-            <Button size="sm" variant="quiet" disabled={running} onClick={() => void disconnect()}>
-              断开
-            </Button>
           </SettingRow>
-          <SettingRow label="立即同步" hint="自动合并各设备的改动；同一处被改成不同内容时，另一份会存为版本">
-            <span className="pp-set-value">{state.lastSuccess ? `上次 ${sinceText(state.lastSuccess)}` : '尚未同步'}</span>
-            {running ? (
-              <Button size="sm" variant="quiet" onClick={() => controller.current?.abort()}>
-                取消
-              </Button>
-            ) : (
-              <Button size="sm" onClick={() => void sync()}>
-                同步
-              </Button>
-            )}
+          <SettingRow label="自动同步" hint="编辑后自动上传，打开文献库或论文时检查更新">
+            <Switch label="自动同步" hideLabel checked={dav.automatic} disabled={running || busy} onChange={automatic => void update({ automatic })} />
           </SettingRow>
-          <SettingRow label="自动同步" hint="浏览器开着时每五分钟同步一次">
-            <Switch label="自动同步" hideLabel checked={dav.automatic} disabled={running} onChange={(value) => void automatic(value)} />
-          </SettingRow>
+          <PdfDownloads value={dav.pdfs ?? 'all'} disabled={running || busy} onChange={pdfs => void update({ pdfs })} />
+          <ModelSync key={generation} generation={generation} first={modelOffer === generation}
+            onFinish={() => { setModelOffer(undefined); setOffer(generation); }} />
           <SyncConflicts />
           <ZoteroDiscovery />
         </>
       )}
+      <Dialog
+        open={!!offer && offer === generation}
+        onClose={() => setOffer(undefined)}
+        title="开启自动同步？"
+        description="本机与云端的文献、批注和笔记将自动合并。"
+        footer={
+          <>
+            <Button onClick={() => setOffer(undefined)} disabled={busy}>仅连接</Button>
+            <Button variant="primary" onClick={() => void update({ automatic: true, pdfs: mode })} disabled={busy}>开启同步</Button>
+          </>
+        }
+      >
+        <PdfDownloads value={mode} disabled={busy} onChange={setMode} />
+      </Dialog>
     </SettingGroup>
   );
 }

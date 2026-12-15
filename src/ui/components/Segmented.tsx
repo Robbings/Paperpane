@@ -14,6 +14,7 @@ interface SegmentedProps<T extends string> {
   size?: 'sm' | 'md';
   /** Items share the full width equally. */
   stretch?: boolean;
+  disabled?: boolean;
   className?: string;
 }
 
@@ -24,6 +25,7 @@ export function Segmented<T extends string>({
   label,
   size = 'md',
   stretch,
+  disabled,
   className,
 }: SegmentedProps<T>) {
   return (
@@ -38,6 +40,7 @@ export function Segmented<T extends string>({
         <button
           key={option.value}
           type="button"
+          disabled={disabled}
           className="pp-seg__item"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}

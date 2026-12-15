@@ -65,7 +65,9 @@ export function prepareTranslation(
     modelId: c.model.id,
     modelName: c.model.modelId,
     endpointId: c.endpoint.id,
-    endpointUrl: c.endpoint.baseUrl,
+    // A run is shared with other devices. The service address belongs
+    // exclusively to model settings; the local cache uses a digest below.
+    endpointUrl: '',
     protocol: c.endpoint.protocol,
     promptVersion: PROMPT_VERSION,
   };

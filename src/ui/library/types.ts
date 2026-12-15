@@ -25,6 +25,7 @@ export interface PaperView {
   source: 'local' | 'web';
   /** False for entries imported from a bibliography without a PDF yet. */
   hasPdf: boolean;
+  remotePdf?: boolean;
 }
 
 export interface FolderView {

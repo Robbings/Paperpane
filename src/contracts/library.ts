@@ -61,6 +61,7 @@ export type LibraryPatch = Partial<Pick<LibraryItem, 'title' | 'authors' | 'year
 export interface LibraryCounts { all: number; recent: number; starred: number; unfiled: number; trash: number; folders: Record<Id, number> }
 export interface LibraryRow extends LibraryItem {
   lastReadAt?: string; pageCount?: number; progress?: number; hasPdf: boolean;
+  remotePdf?: boolean;
   /** Library queries count active annotations for the associated PDF version. */
   annotationCount?: number;
 }

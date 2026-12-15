@@ -6,14 +6,30 @@ const repo = resolve(import.meta.dirname, '../..');
 const require = createRequire(resolve(repo, 'package.json'));
 const { build } = await import(pathToFileURL(require.resolve('esbuild')).href);
 const { IDBFactory, IDBKeyRange } = await import(pathToFileURL(require.resolve('fake-indexeddb')).href);
-const out = resolve(repo, 'backups/tests/sync-v2.mjs');
+const out = resolve(repo, `backups/tests/sync-v2-${process.pid}.mjs`);
 await (await import('node:fs/promises')).mkdir(resolve(repo, 'backups/tests'), { recursive: true });
-await build({ stdin: { contents: "export {synchronizeV2} from './src/sync/v2/engine';export {TransferStore} from './src/data/transfer-store';export {ConnectionStore} from './src/sync/settings';export {WebDavClient} from './src/sync/webdav-client';export {canonical,flatten,syncSnapshot} from './src/sync/manifest';", resolveDir: repo, loader: 'ts' }, outfile: out, bundle: true, platform: 'node', format: 'esm', alias: { '@': resolve(repo, 'src') }, conditions: ['node'], logLevel: 'error' });
-export const { synchronizeV2, TransferStore, ConnectionStore, WebDavClient, canonical, flatten, syncSnapshot } = await import(pathToFileURL(out).href + '?' + Date.now());
+await build({
+  stdin: { contents: `
+    export { markSyncEdit } from './src/data/sync-edits';
+    export { NoteDatabase } from './src/data/note-database';
+    export { AnnotationDatabase } from './src/data/annotation-database';
+    export { TransferStore } from './src/data/transfer-store';
+    export { synchronizeV2 } from './src/sync/v2/engine';
+    export { readSyncedFile } from './src/sync/files';
+    export { ModelVault } from './src/sync/models/vault';
+    export { semantic, combine, localConfig } from './src/sync/models/config';
+    export { ConnectionStore } from './src/sync/settings';
+    export { WebDavClient } from './src/sync/webdav-client';
+    export { canonical, flatten, syncSnapshot } from './src/sync/manifest';
+  `, resolveDir: repo, loader: 'ts' },
+  outfile: out, bundle: true, platform: 'node', format: 'esm', alias: { '@': resolve(repo, 'src') }, conditions: ['node'], logLevel: 'error',
+});
+export const { markSyncEdit, NoteDatabase, AnnotationDatabase, TransferStore, synchronizeV2,
+  readSyncedFile, ModelVault, semantic, combine, localConfig, ConnectionStore, WebDavClient, canonical, flatten, syncSnapshot } = await import(pathToFileURL(out).href + '?' + Date.now());
 globalThis.IDBKeyRange = IDBKeyRange;
 globalThis.__paperpaneAutomergeWasm = new Uint8Array((await import('node:fs')).readFileSync(require.resolve('@automerge/automerge/automerge.wasm')));
 const request = (r) => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-const tx = async (store, names, fn) => { const db = await store.open(); const t = db.transaction(names, 'readwrite'); const result = await fn(t); await new Promise((ok, no) => { t.oncomplete = ok; t.onabort = () => no(t.error); }); return result; };
+const tx = async (store, names, fn) => { const db = await store.open(); const t = db.transaction([...new Set([...names, 'meta'])], 'readwrite'); const result = await fn(t); markSyncEdit(t); await new Promise((ok, no) => { t.oncomplete = ok; t.onabort = () => no(t.error); }); return result; };
 
 /** In-memory WebDAV that, like OpenList, ignores If-Match / If-None-Match. */
 export function memoryDav(log = { PUT: 0, GET: 0, PROPFIND: 0 }, noListing = false) {
@@ -24,7 +40,14 @@ export function memoryDav(log = { PUT: 0, GET: 0, PROPFIND: 0 }, noListing = fal
     if (o.method === 'MKCOL') { if (dirs.has(path)) return new Response('', { status: 405 }); dirs.add(path); return new Response('', { status: 201 }); }
     if (o.method === 'PUT') { files.set(path, new Uint8Array(await new Response(o.body).arrayBuffer())); return new Response('', { status: 201 }); }
     if (o.method === 'GET') return files.has(path) ? new Response(files.get(path)) : new Response('', { status: 404 });
-    if (o.method === 'DELETE') { files.delete(path); return new Response('', { status: 204 }); }
+    if (o.method === 'MOVE') {
+      const dest = decodeURIComponent(new URL(o.headers.get('Destination')).pathname).replace(/^\/dav\//, '');
+      if (!files.has(path)) return new Response('', { status: 404 });
+      if (files.has(dest) && o.headers.get('Overwrite') === 'F') return new Response('', { status: 412 });
+      files.set(dest, files.get(path)); files.delete(path);
+      return new Response('', { status: 201 });
+    }
+    if (o.method === 'DELETE') { files.delete(path); return new Response(null, { status: 204 }); }
     if (o.method === 'PROPFIND') {
       if (!dirs.has(path)) return new Response('', { status: 404 });
       // Some bridges return stale or empty directory listings.
@@ -48,7 +71,7 @@ export async function device(name, server, connection, from) {
   const d = {
     name, store, conn, factory,
     client: () => new WebDavClient(connection ?? { url: server.url, username: 'u', password: 'p' }, server.fetcher),
-    async sync(signal = new AbortController().signal) { return synchronizeV2(signal, { store, connections: conn, client: d.client() }); },
+    async sync(signal = new AbortController().signal, options = {}) { return synchronizeV2(signal, { store, connections: conn, client: d.client(), ...options }); },
     folder: (id, fields) => tx(store, ['libraryFolders'], async (t) => { const s = t.objectStore('libraryFolders'); const old = await request(s.get(id)); s.put({ createdAt: '2026-01-01T00:00:00Z', parentId: null, name: '', ...old, id, ...fields }); }),
     getFolder: async (id) => request((await store.open()).transaction('libraryFolders').objectStore('libraryFolders').get(id)),
     note: (doc, markdown) => tx(store, ['meta'], (t) => t.objectStore('meta').put({ key: `notes:v1:${doc}:1`, value: { version: { revision: crypto.randomUUID(), updatedAt: new Date().toISOString(), content: { format: 'paperpane-markdown', schemaVersion: 1, markdown } }, history: [] } })),
@@ -74,4 +97,3 @@ export async function cloneDevice(name, server, source, connection) {
   }
   return target;
 }
-

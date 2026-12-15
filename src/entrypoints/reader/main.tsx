@@ -1,3 +1,4 @@
+import { installSyncWakeups } from '@/sync/triggers';
 import { mountPage } from '@/runtime/mount-page';
 import { LiveReaderPage } from '@/runtime/reader-page';
 
@@ -13,5 +14,6 @@ if (view === 'gallery' || view === 'selbar') {
     url.searchParams.delete('view');
     history.replaceState(null, '', url);
   }
+  installSyncWakeups();
   mountPage(<LiveReaderPage />, { welcome: true });
 }

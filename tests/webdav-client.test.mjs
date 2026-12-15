@@ -2,7 +2,21 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {WebDavClient} from '../src/sync/webdav-client.ts';
 test('WebDAV 请求限定路径和重定向，不向跳转主机泄露凭据',async()=>{let request;const client=new WebDavClient({url:'https://dav.test/root/',username:'用户',password:'密钥'},async(url,options)=>{request={url:String(url),options};return new Response('hello',{headers:{ETag:'"v1"'}})});const result=await client.get('paperpane/manifest.json');assert.equal(result.etag,'"v1"');assert.equal(request.options.redirect,'follow');assert.match(request.options.headers.get('Authorization'),/^Basic /);await assert.rejects(()=>client.get('../zotero/file'));});
 test('WebDAV 条件写入显式报告版本冲突',async()=>{const client=new WebDavClient({url:'https://dav.test/',username:'u',password:'p'},async()=>new Response('',{status:412}));await assert.rejects(()=>client.put('paperpane/manifest.json','{}','"old"'),e=>e.status===412);});
-test('不允许凭据写在地址中或非本机明文 HTTP',()=>{assert.throws(()=>new WebDavClient({url:'https://u:p@dav.test/',username:'',password:''}));assert.throws(()=>new WebDavClient({url:'http://dav.test/',username:'',password:''}));});
+test('WebDAV 接受任意主机的 HTTP 和 HTTPS，保留协议、端口和目录', async () => {
+  for (const url of ['http://dav.test:8080/root', 'http://192.168.1.2/webdav', 'http://203.0.113.1', 'http://[2001:db8::1]:8080', 'https://dav.test/root']) {
+    const client = new WebDavClient({ url, username: 'u', password: 'p' }, async (target, options) => {
+      assert.equal(target, url + '/paperpane/example.txt');
+      assert.equal(options.method, 'PUT');
+      return new Response('', { status: 201 });
+    });
+    await client.put('paperpane/example.txt', 'test');
+  }
+});
+test('WebDAV 仍拒绝其他协议和含凭据、查询参数或片段的地址', () => {
+  for (const url of ['ftp://dav.test/', 'file:///tmp/', 'http://u:p@dav.test/', 'https://u:p@dav.test/', 'http://dav.test/?q=1', 'https://dav.test/#part']) {
+    assert.throws(() => new WebDavClient({ url, username: '', password: '' }), /WebDAV 地址/);
+  }
+});
 
 const prop = etag => new Response(`<d:multistatus xmlns:d="DAV:"><d:response><d:propstat><d:prop><d:getetag>${etag.replaceAll('"','&quot;')}</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,{status:207});
 const redirected = () => {const r=new Response('manifest',{headers:{ETag:'"onedrive"'}});Object.defineProperty(r,'redirected',{value:true});return r;};
@@ -59,4 +73,29 @@ test('parent ETag fallback selects only the requested file, preserving escaped v
   if(o.headers.get('Depth')==='0')return new Response('',{status:500});
   return new Response('<d:multistatus xmlns:d="DAV:"><d:response><d:href>/root/paperpane/other.json</d:href><d:propstat><d:prop><d:getetag>&quot;wrong&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/root/paperpane/manifest.json</d:href><d:propstat><d:prop><d:getetag>&quot;right&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>',{status:207});
  });assert.equal((await client.get('paperpane/manifest.json')).etag,'"right"');
+});
+
+test('collection requests use canonical slashes so Apache never needs to redirect a write', async () => {
+  const calls = [];
+  const client = new WebDavClient({ url: 'https://dav.test/library/', username: 'u', password: 'p' }, async (url, options) => {
+    calls.push([options.method, new URL(url).pathname, options.redirect]);
+    if (options.method === 'PROPFIND') return new Response('<d:multistatus xmlns:d="DAV:"/>', { status: 207 });
+    return new Response('', { status: 201 });
+  });
+  await client.mkdir('paperpane');
+  await client.names('paperpane/sync-v2/changes');
+  await client.list('');
+  await client.put('paperpane/example.txt', 'text');
+  assert.deepEqual(calls, [
+    ['MKCOL', '/library/paperpane/', 'error'],
+    ['PROPFIND', '/library/paperpane/sync-v2/changes/', 'error'],
+    ['PROPFIND', '/library/', 'error'],
+    ['PUT', '/library/paperpane/example.txt', 'error'],
+  ]);
+});
+
+test('a truncated multistatus cannot be trusted as an empty directory', async () => {
+  const client = new WebDavClient({ url: 'https://dav.test/', username: 'u', password: 'p' }, async () =>
+    new Response('<d:multistatus xmlns:d="DAV:"><d:response>', { status: 207 }));
+  await assert.rejects(client.names('paperpane/sync-v2/changes'), /目录响应无效/);
 });

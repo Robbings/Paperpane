@@ -1,3 +1,4 @@
+import { markSyncEdit } from './sync-edits';
 import { PaperDatabase, type StoredDocument } from './database';
 import type { Annotation, AnnotationNoteLayout, NewAnnotation, AnnotationLayoutRecord } from '@/contracts/annotations';
 import type { DocumentRef, DocumentRecord } from '@/contracts/document';
@@ -33,6 +34,7 @@ export class AnnotationDatabase extends PaperDatabase {
     const device = await request(tx.objectStore('meta').get('deviceId'));
     const deviceId = device?.value ?? crypto.randomUUID();
     if (!device) tx.objectStore('meta').put({ key: 'deviceId', value: deviceId });
+    markSyncEdit(tx);
     tx.objectStore(store).put(store === 'documents' ? row : { ...row, documentKey: key(ref) });
     tx.objectStore('changes').add({ entity: store === 'documents' ? 'document' : store, entityId: row.id, documentId: ref.documentId, fileVersion: ref.fileVersion, revision: row.revision, baseRevision, deviceId, operation, at: row.updatedAt });
     return row;

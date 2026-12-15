@@ -132,7 +132,7 @@ export function TranslationSection({ draft, onChange, page, note, problems, pref
           </SettingRow>
           {provider?.fields.map((field) =>
             field.secret ? (
-              <SettingRow key={field.key} label={field.label} hint="只保存在本机，保存后不再显示" error={problems.get(`translationApis.${api.id}.secret`)}>
+              <SettingRow key={field.key} label={field.label} hint="保存后不再显示。模型同步会按所选方式上传密钥。" error={problems.get(`translationApis.${api.id}.secret`)}>
                 <TextField
                     label={field.label}
                     hideLabel

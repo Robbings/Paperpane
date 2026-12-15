@@ -53,6 +53,9 @@ importers:
       fflate:
         specifier: 0.8.2
         version: 0.8.2
+      hash-wasm:
+        specifier: 4.13.0
+        version: 4.13.0
       js-tiktoken:
         specifier: 1.0.21
         version: 1.0.21
@@ -2025,6 +2028,9 @@ packages:
 
   guid-typescript@1.0.9:
     resolution: {integrity: sha512-Y8T4vYhEfwJOTbouREvG+3XDsjr8E3kIr7uf+JZ0BYloFsttiHU0WfvANVsR7TxNUJa/WpCnw/Ino/p+DeBhBQ==}
+
+  hash-wasm@4.13.0:
+    resolution: {integrity: sha512-GrWl7wsV46fKIXQZB5ebskLZLAmKL6d9RS0fspCxDeQyjoNu1AfTJTMLPOJyfzaQm0ldFiwFN21/w+sE/kgEFQ==}
 
   hast-util-from-dom@5.0.1:
     resolution: {integrity: sha512-N+LqofjR2zuzTjCPzyDUdSshy4Ma6li7p/c3pA78uTwzFgENbgbUrm2ugwsOdcjI1muO+o6Dgzp9p8WHtn/39Q==}
@@ -4688,6 +4694,8 @@ snapshots:
   giget@3.3.1: {}
 
   guid-typescript@1.0.9: {}
+
+  hash-wasm@4.13.0: {}
 
   hast-util-from-dom@5.0.1:
     dependencies:
