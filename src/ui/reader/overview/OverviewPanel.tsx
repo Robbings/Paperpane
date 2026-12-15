@@ -78,7 +78,13 @@ export function OverviewPanel(props: OverviewPanelProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const moreRef = useRef<HTMLButtonElement>(null);
   // The opening card always comes first, whatever its place in the list.
-  const shown = props.cards.filter((card) => card.visible);
+  // This device can have a saved overview but no model to fill in new
+  // template cards. Keep the saved sections without a permanent shimmer.
+  const shown = props.cards.filter((card) => {
+    if (!card.visible) return false;
+    const result = props.results[card.id];
+    return props.modelReady || (result && (result.content || result.state !== 'empty'));
+  });
   const visible = [...shown.filter((card) => card.display === 'lead'), ...shown.filter((card) => card.display !== 'lead')];
   const resultOf = (id: string) => props.results[id] ?? emptyResult;
   const runningIds = visible.filter((card) => ['running', 'queued'].includes(resultOf(card.id).state)).map((card) => card.id);

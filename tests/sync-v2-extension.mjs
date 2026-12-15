@@ -20,6 +20,7 @@ const profiles = await mkdtemp(join(tmpdir(), 'paperpane-dav-'));
 const contexts = [], errors = [], requests = [], files = new Map(), folders = new Set(['/root']);
 const upgradePath = join(profiles, 'upgrade-build');
 const credentials = 'Basic ' + Buffer.from('reader:fixture').toString('base64');
+let stallNext = false, stalled = false;
 let delay = 0, failSync = false, failPDF = false, limited = false;
 
 const server = createServer(async (req, res) => {
@@ -30,6 +31,12 @@ const server = createServer(async (req, res) => {
   const method = req.method;
   requests.push(method + ' ' + path);
   if (path.endsWith('writers.json') && method === 'GET') {
+    if (stallNext) {
+      stallNext = false;
+      stalled = true;
+      res.on('close', () => { stalled = false; });
+      return; // Only a real abort can release this request.
+    }
     if (delay) await wait(delay);
     if (failSync) return res.writeHead(503).end();
     if (limited) return res.writeHead(429, { 'Retry-After': '3' }).end();
@@ -346,6 +353,28 @@ try {
   assert(!manifest.databases[0].stores.meta.some(row => /^transfer-(sync|secret|connections)/.test(row.key)));
   assert.equal(getPDFs() - countBeforeBackup, 2);
   assert.equal((await state(c.p)).assets.length, 2);
+  // A second device can have saved results for only part of the overview
+  // template and no local model. Missing cards must not shimmer forever.
+  const item = (await state(c.p)).items.find(row => row.document);
+  await c.p.evaluate(async ({ documentId, fileVersion }) => {
+    const db = await new Promise(ok => { const req = indexedDB.open('paperpane'); req.onsuccess = () => ok(req.result); });
+    const tx = db.transaction('meta', 'readwrite');
+    const results = { gist: { state: 'completed', content: { output: 'markdown', markdown: '已保存的概览' } } };
+    tx.objectStore('meta').put({ key: 'ai-v1:' + documentId + ':' + fileVersion, value: {
+      revision: 'saved', cards: [], attempts: [], sessions: [], explanationWindows: [], activeOverviewId: 'saved',
+      overviews: [{ id: 'saved', signature: 'fixture', createdAt: new Date().toISOString(), results, attempts: [] }],
+    } });
+    await new Promise((ok, fail) => { tx.oncomplete = ok; tx.onabort = fail; });
+    db.close();
+  }, item.document);
+  const overview = await c.context.newPage();
+  await overview.emulateMedia({ reducedMotion: 'no-preference' });
+  await overview.goto(c.root + '/reader.html?item=' + item.id);
+  await overview.locator('.textLayer span').first().waitFor();
+  if (!await overview.locator('.pp-ov').isVisible()) await overview.locator('[aria-label="概览"]').first().click();
+  await overview.getByText('已保存的概览', { exact: true }).first().waitFor();
+  await overview.screenshot({ path: join(out, 'offline-overview.png') });
+  assert.equal(await overview.locator('.pp-ov .pp-skeleton').count(), 0, 'no perpetual loading on a device without a model');
   await c.context.close();
   console.log('✓ complete ZIP on a third device fetches both cloud-only PDFs, excludes credentials');
 
@@ -357,11 +386,39 @@ try {
   await eventually(async () => (await state(b.p)).status.phase === 'success', 'manual sync after leaving settings');
   await b.p.getByText('同步与备份', { exact: true }).first().click();
   await b.worker.evaluate(() => chrome.alarms.create('paperpane-sync', { when: Date.now() + 250 }));
-  await button(b.p, '取消').click();
-  await b.p.locator('[data-tour=webdav]').getByText('同步已取消', { exact: true }).waitFor();
+  const group = b.p.locator('[data-tour=webdav]');
+  const cancelled = group.getByText('同步已取消', { exact: true });
+  const cancel = button(b.p, '取消');
+  await cancel.waitFor();
+  // Simulate a long synchronous merge on the MV3 worker. The settings
+  // page must still be able to revoke this job and unlock its controls.
+  const blocked = b.worker.evaluate(() => {
+    const end = performance.now() + 2500;
+    while (performance.now() < end) {}
+  });
+  await wait(100);
+  const startCancel = Date.now();
+  await cancel.click();
+  await cancelled.waitFor();
+  await group.getByRole('button', { name: '修改', disabled: false }).waitFor();
+  assert(await button(b.p, '断开').isEnabled());
+  assert(await automatic(b.p).isEnabled());
+  const elapsed = Date.now() - startCancel;
+  console.log('cancel while worker is busy, controls enabled in', elapsed, 'ms');
+  await blocked;
+  assert(elapsed < 1200, 'cancel should not wait for the busy worker');
   await wait(1200);
   assert.equal((await state(b.p)).status.phase, 'idle');
   delay = 0;
+  stallNext = true;
+  await button(b.p, '同步').click();
+  await eventually(() => stalled, 'server waiting for cancellation');
+  const networkStart = Date.now();
+  await cancel.click();
+  await cancelled.waitFor();
+  await eventually(() => !stalled, 'cancel stops outstanding WebDAV request', 2000);
+  console.log('cancel closed stalled DAV request and unlocked UI within', Date.now() - networkStart, 'ms');
+  await screenshot(b.p, 'cancelled');
   failSync = true;
   await button(b.p, '同步').click();
   await button(b.p, '重试').waitFor();

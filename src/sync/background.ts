@@ -68,7 +68,7 @@ export function installSync() {
       if (!dav) return;
       const state = await db.status();
       if (state.phase === 'running') {
-        const target = { generation: dav.generation ?? 'legacy' };
+        const target = { generation: dav.generation ?? 'legacy', job: state.job };
         await db.saveSync(target, { [SYNC_STATUS]: { ...PENDING, message: '上次同步中断了', lastSuccess: state.lastSuccess } });
         if (dav.automatic) schedule(1_000);
       } else if (dav.automatic && state.retryAt) await retry(state.retryAt);
@@ -88,7 +88,7 @@ export function installSync() {
     }
     if (job.controller.signal.aborted || active) return;
     const [{ dav }, state] = await Promise.all([db.view(), db.status()]);
-    if (!dav?.automatic || (dav.generation ?? 'legacy') !== job.generation) return;
+    if (!dav?.automatic || dav.cancelledJob === job.id || (dav.generation ?? 'legacy') !== job.generation) return;
     if (state.pending && !state.retryAfter) schedule(2_000);
     else if (state.retryAt) await retry(state.retryAt);
   }
@@ -98,10 +98,13 @@ export function installSync() {
     const [{ dav }, state] = await Promise.all([db.view(), db.status()]);
     const generation = dav?.generation ?? 'legacy';
     if (requested && requested !== generation) throw new Error('同步设置已更改');
-    if (active || !dav) {
-      if (active?.controller.signal.aborted && dav?.automatic && reason === 'configure') schedule(1_000);
-      return;
+    // A new manual round can be requested before the old worker has unwound.
+    // The engine lock still serializes the two rounds.
+    if (active && (active.id === dav?.cancelledJob || active.controller.signal.aborted)) {
+      active.controller.abort();
+      active = undefined;
     }
+    if (active || !dav) return;
     const automatic = reason !== 'manual';
     const limited = state.retryAfter && state.retryAfter > Date.now();
     if (limited && !automatic) {
@@ -146,8 +149,7 @@ export function installSync() {
       await ready;
       const action: SyncAction = message.action;
       if (action === 'cancel') {
-        if (active && message.job === active.id) active.controller.abort();
-        else if (!active) await recover();
+        if (active && message.job === active.id && message.generation === active.generation) active.controller.abort();
       } else if (action === 'configure') {
         await configure();
         if (message.start) await start(action, message.generation);

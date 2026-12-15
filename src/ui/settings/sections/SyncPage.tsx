@@ -55,6 +55,7 @@ function WebDavGroup() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [offer, setOffer] = useState<string>();
   const [mode, setMode] = useState<PdfMode>('on-demand');
   const controller = useRef<AbortController | undefined>(undefined);
@@ -129,6 +130,25 @@ function WebDavGroup() {
     }
   };
 
+  const cancel = async () => {
+    setCancelling(true);
+    const db = new ConnectionStore();
+    // Interrupt network I/O immediately. The local revocation also works
+    // when the worker cannot service messages or has already been evicted.
+    const { job } = state;
+    const interrupt = requestSync('cancel', { generation, job });
+    void interrupt.catch(() => {});
+    try {
+      if (job) await db.cancelSync(generation, job);
+      else await interrupt;
+    } catch (error) {
+      failed(error, '没能取消同步');
+    } finally {
+      await db.close();
+      setCancelling(false);
+    }
+  };
+
   const running = state.phase === 'running';
   const problem = state.phase === 'failed' || state.phase === 'partial';
   const badge = !dav ? <Badge tone="idle">未连接</Badge>
@@ -188,10 +208,10 @@ function WebDavGroup() {
             <Button
               size="sm"
               variant={running ? 'quiet' : 'plain'}
-              disabled={busy}
-              onClick={() => void requestSync(running ? 'cancel' : 'manual', { generation, job: state.job }).catch(e => failed(e, '同步失败'))}
+              disabled={running ? cancelling : busy}
+              onClick={() => running ? void cancel() : void requestSync('manual', { generation }).catch(e => failed(e, '同步失败'))}
             >
-              {running ? '取消' : problem ? '重试' : '同步'}
+              {running ? (cancelling ? '取消中…' : '取消') : problem ? '重试' : '同步'}
             </Button>
           </SettingRow>
           <SettingRow label="自动同步" hint="编辑后自动上传，打开文献库或论文时检查更新">

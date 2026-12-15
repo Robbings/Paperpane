@@ -29,6 +29,8 @@ export interface TransferConnections {
     automatic: boolean;
     conditional: boolean;
     generation?: string;
+    /** Revoke this round without invalidating a reader's independent PDF fetch. */
+    cancelledJob?: string;
     pdfs?: PdfMode;
   };
   zotero?: { userId: string; hasKey: boolean; writable: boolean; fileStorage?: ZoteroFileStorage };
@@ -41,11 +43,12 @@ export const SYNC_STATUS = 'transfer-sync-state';
 const CONFIG = 'transfer-connections';
 const SECRET = 'transfer-secret-dav';
 export const PENDING: SyncState = { phase: 'idle', pending: true, message: '有改动待同步' };
-export interface SyncTarget { generation: string; signal?: AbortSignal }
+export interface SyncTarget { generation: string; job?: string; signal?: AbortSignal }
 
 export function checkTarget(view: TransferConnections | undefined, target: SyncTarget) {
   target.signal?.throwIfAborted();
   if (!view?.dav || (view.dav.generation ?? 'legacy') !== target.generation) throw new Error('同步设置已更改');
+  if (target.job && view.dav.cancelledJob === target.job) throw new DOMException('同步已取消', 'AbortError');
 }
 
 function broadcast(key: string) {
@@ -103,6 +106,20 @@ export class ConnectionStore extends PaperDatabase {
   }
 
   write(key: string, data: unknown) { return this.update(async () => ({ [key]: data }), key); }
+
+  /** The settings page can revoke a job even while the worker is inside
+   * synchronous WASM. Check ownership and unlock the UI in one transaction. */
+  cancelSync(generation: string, job: string) {
+    return this.update(async store => {
+      const [view, state] = await Promise.all([value<TransferConnections>(store, CONFIG), value<SyncState>(store, SYNC_STATUS)]);
+      checkTarget(view, { generation });
+      if (!job || state?.phase !== 'running' || state.job !== job) return {};
+      return {
+        [CONFIG]: { ...view, dav: { ...view!.dav, cancelledJob: job } },
+        [SYNC_STATUS]: { phase: 'idle', message: '同步已取消', lastSuccess: state.lastSuccess },
+      };
+    }, SYNC_STATUS);
+  }
 
   /** No library scans for progress, queue checkpoints or a final compare-and-set. */
   saveSync(target: SyncTarget, entries: Record<string, unknown>) {

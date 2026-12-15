@@ -137,7 +137,10 @@ export class TransferStore extends PaperDatabase {
     const incoming=snapshot.databases[0].stores;
     if(Object.keys(incoming).some(n=>!TRANSFER_STORES.includes(n as any)))throw new Error('备份包含未知数据表');
     const tx=db.transaction([...TRANSFER_STORES,'assets'],'readwrite',{durability:'strict'}),completion=done(tx);void completion.catch(()=>{});
+    const abort = () => { try { tx.abort(); } catch {} };
+    guard?.signal?.addEventListener('abort', abort, { once: true });
     try{
+      guard?.signal?.throwIfAborted();
       const current=Object.fromEntries(await Promise.all(TRANSFER_STORES.map(async name=>[name,await request(tx.objectStore(name).getAll())] as const))) as Record<typeof TRANSFER_STORES[number], any[]>;
       if (guard) {
         checkTarget(current.meta.find(row => row.key === 'transfer-connections')?.value, guard);
@@ -232,7 +235,8 @@ export class TransferStore extends PaperDatabase {
       await completion;
       if (!guard || result.imported || changed || snapshot.assets.length) this.notify();
       return result;
-    }catch(error){try{tx.abort();}catch{}await completion.catch(()=>{});throw error;}
+    }catch(error){abort();await completion.catch(()=>{});throw error;}
+    finally { guard?.signal?.removeEventListener('abort', abort); }
   }
   async trash():Promise<{store:string;key:string;record:TransferRecord}[]>{const db=await this.open(),names=['libraryItems','libraryFolders','libraryTags','annotations'];const tx=db.transaction(names,'readonly');return (await Promise.all(names.map(async name=>(await request(tx.objectStore(name).getAll())).filter(r=>r.deletedAt||(name==='libraryItems'&&r.inLibrary===false)).map(record=>({store:name,key:String(record.id),record}))))).flat();}
   async restoreTrash(item:{store:string;key:string;record:TransferRecord}){const db=await this.open();if(!['libraryItems','libraryFolders','libraryTags','annotations'].includes(item.store))throw new Error('回收站记录无效');const tx=db.transaction([item.store,'meta'],'readwrite',{durability:'strict'}),completion=done(tx);try{const current=await request(tx.objectStore(item.store).get(item.key));if(!equal(current,item.record))throw new Error('记录已改变，请重新读取');const value={...current,deletedAt:undefined,trashBatch:undefined,...(item.store==='libraryItems'?{inLibrary:true,trashedAt:undefined}:{})};markSyncEdit(tx);tx.objectStore(item.store).put(durable(item.store,value));await completion;this.notify();}catch(e){try{tx.abort();}catch{}await completion.catch(()=>{});throw e;}}

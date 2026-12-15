@@ -60,6 +60,36 @@ for (const [path, status] of [['changes/', 503], ['changes/', 200], ['heads/', 5
   });
 }
 
+test('revoking a busy job fences late writes without losing local edits or cancelling its successor', async t => {
+  const { a, b, server } = await library(t);
+  await a.note('x', 'original'); await a.sync();
+  const { lastSuccess } = await a.conn.status();
+  const { generation } = await a.conn.session();
+  await a.note('x', 'changed');
+  const writes = server.log.PUT;
+  const restore = a.store.restore.bind(a.store);
+  a.store.restore = async (...args) => {
+    await a.conn.cancelSync(generation, 'old');
+    assert.equal((await a.conn.status()).phase, 'idle');
+    assert.equal((await a.conn.status()).lastSuccess, lastSuccess);
+    await assert.rejects(a.conn.finish({ generation, job: 'old' }, { phase: 'success' }), { name: 'AbortError' });
+    return restore(...args);
+  };
+  // No abort message has reached the worker. Its transaction must still fail.
+  await assert.rejects(a.sync(undefined, { job: 'old' }), { name: 'AbortError' });
+  assert.equal(server.log.PUT, writes);
+  assert.equal((await a.conn.status()).message, '同步已取消');
+  assert.equal(await a.getNote('x'), 'changed');
+  a.store.restore = async (...args) => {
+    await a.conn.cancelSync(generation, 'old');
+    assert.equal((await a.conn.status()).job, 'new');
+    return restore(...args);
+  };
+  await a.sync(undefined, { job: 'new' });
+  await b.sync();
+  assert.equal(await b.getNote('x'), 'changed');
+});
+
 test('loss of an existing remote library stops publication and protects local edits', async t => {
   const { a, server } = await library(t);
   await a.note('x', 'v1'); await a.sync();

@@ -36,12 +36,13 @@ interface Options {
 type Doc = Record<string, unknown>;
 type Progress = (message: string) => Promise<void>;
 
-function reconcile(A: AutomergeApi, remote: Doc, previousHeads: string[], state: State, snapshot: TransferSnapshot, purged: string[], received: boolean) {
+async function reconcile(check: () => Promise<void>, A: AutomergeApi, remote: Doc, previousHeads: string[], state: State, snapshot: TransferSnapshot, purged: string[], received: boolean) {
   const joining = !previousHeads.length && !!A.getHeads(remote).length;
   const baseHeads = joining ? A.getHeads(remote) : previousHeads;
   const base = state.captured ? new Map(state.captured) : read(A, A.view(remote, baseHeads));
   const recordsHere = flatten(snapshot);
   const local = encode(recordsHere, []);
+  await check();
   const versions: MergeVersion[] = state.pendingVersions ?? [];
 
   // Attribute offline edits to the last applied frontier, even though we
@@ -56,6 +57,7 @@ function reconcile(A: AutomergeApi, remote: Doc, previousHeads: string[], state:
       draft[tombstoneKey(record)] = new A.ImmutableString('=' + JSON.stringify(new Date().toISOString()));
     }
   }).newDoc;
+  await check();
 
   const remove: string[] = [], revive: string[] = [];
   const keys = Object.keys(doc);
@@ -132,8 +134,13 @@ async function syncLibrary(
   const edit = await connections.raw<string>(SYNC_EDIT);
   // Never apply a previous library's pending deletions on first joining another account.
   const purged = state.awaitingFirstRestore ? [] : await connections.raw<string[]>(PURGED_KEY) ?? [];
+  // Synchronous WASM and JS stages can't handle abort messages. Return to
+  // the event loop and check the persisted revocation between stages.
+  const check = () => connections.check(target);
   const snapshot = canonical(syncSnapshot(await store.snapshot(true)));
-  const merged = reconcile(A, remote, previousHeads, state, snapshot, purged, log.report.downloaded > 0);
+  await check();
+  const merged = await reconcile(check, A, remote, previousHeads, state, snapshot, purged, log.report.downloaded > 0);
+  await check();
   report.versions = merged.versions;
   let doc = merged.doc;
   const { records, assets } = decode(read(A, doc));
@@ -144,7 +151,9 @@ async function syncLibrary(
       for (const key of encode({}, plan.obsolete).keys()) delete draft[key];
     });
   }
+  await check();
   await log.append(A, doc, remoteHeads);
+  await check();
   delete state.captured;
   delete state.pendingVersions;
   state.pdfs = pdfs;
@@ -168,6 +177,7 @@ async function syncLibrary(
   }
   // Cleared in the same transaction as the old purge queue, even after a retry.
   delete state.awaitingFirstRestore;
+  await check();
   await store.restore(inflate(manifest, snapshot), snapshot, undefined, {
     [STATE]: log.snapshot(state.doc), [RECEIPTS]: undefined, [PURGED_KEY]: [], 'transfer-sync-source': source,
   }, merged.remove, { ...target, edit, remoteFiles: plan.remoteFiles });
@@ -206,7 +216,7 @@ export async function synchronizeV2(signal: AbortSignal, options: Options = {}):
     const session = await connections.session();
     const generation = options.generation ?? session.generation;
     if (generation !== session.generation || (options.automatic && !session.automatic)) throw new Error('同步设置已更改');
-    const target: SyncTarget & { signal: AbortSignal } = { generation, signal };
+    const target: SyncTarget & { signal: AbortSignal } = { generation, signal, job: options.job };
     const previous = await connections.status();
     const report: SyncReport = { uploaded: 0, downloaded: 0, versions: 0, files: 0, docBytes: 0, failedFiles: 0, pending: false };
     const progress = (message: string) => connections.saveSync(target, {
@@ -226,7 +236,7 @@ export async function synchronizeV2(signal: AbortSignal, options: Options = {}):
         : { ...common, phase: 'failed', message: syncError(error), ...(blocked ? { blocked } : retry(previous, error instanceof DavError ? error.retryAt : undefined)) };
       // Aborting a task still clears its busy flag. A different account must
       // never inherit even the previous account's failure status.
-      await connections.saveSync({ generation }, { [SYNC_STATUS]: failure }).catch(() => {});
+      await connections.saveSync({ generation, job: target.job }, { [SYNC_STATUS]: failure }).catch(() => {});
       if (error instanceof LocalEdit && !signal.aborted) return { ...report, pending: true };
       throw error;
     }

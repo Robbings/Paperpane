@@ -149,7 +149,7 @@ export async function transferFiles(
     const settled = await Promise.allSettled(batch.map(transfer));
     if (result.confirmed.length > before) {
       const receipts: Receipts = { source, ids: result.confirmed.map(file => file.id) };
-      await connections.saveSync({ generation: target.generation }, { [RECEIPTS]: receipts });
+      await connections.saveSync({ generation: target.generation, job: target.job }, { [RECEIPTS]: receipts });
     }
     signal.throwIfAborted();
     let pause = false;
