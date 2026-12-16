@@ -1,8 +1,8 @@
 import { browser } from 'wxt/browser';
-import type { CatalogModel } from './model-catalog';
-import type { ModelRequest } from './model-request';
-import type { Usage } from './types';
-import { mapAcpModels, parseNativeAcpHost } from './acp-client';
+import type { CatalogModel } from '../../model-catalog';
+import type { ModelRequest } from '../../model-request';
+import type { Usage } from '../../types';
+import { mapAcpModels, parseNativeAcpHost } from './http';
 
 function openBridgePort() {
   if (!browser.runtime?.connect) {

@@ -7,7 +7,7 @@
 只需要运行一次注册脚本：
 
 ```bash
-node tools/agy-acp-bridge/install-native-host.mjs
+node tools/acp-bridge/install-native-host.mjs
 # 或
 pnpm bridge:install-native
 ```
@@ -28,7 +28,7 @@ pnpm bridge:uninstall-native
 ## 备用方式：本机 HTTP 桥接（适合 `localhost` 网页预览）
 
 ```bash
-node tools/agy-acp-bridge/server.mjs
+node tools/acp-bridge/server.mjs
 # 或
 pnpm bridge:acp
 ```

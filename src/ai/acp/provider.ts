@@ -1,12 +1,12 @@
-import type { Connection } from './connection';
-import type { ModelRequest } from './model-request';
-import type { Usage } from './types';
+import type { Connection } from '../connection';
+import type { ModelRequest } from '../model-request';
+import type { Usage } from '../types';
 import type { TranslationDiagnostics } from '@/contracts/translation';
 import { hasImportOrigin } from '@/document/permissions';
 import { safeDetail, TranslationError } from '@/translation/errors';
-import { modelSlot } from './limit';
-import { assertLocalAcpUrl, isNativeAcpUrl, runAcpTurn } from './acp-client';
-import { runNativeAcpTurn } from './acp-native-client';
+import { modelSlot } from '../limit';
+import { assertLocalAcpUrl, isNativeAcpUrl, runAcpTurn } from './transport/http';
+import { runNativeAcpTurn } from './transport/native';
 
 export async function streamAcpModel(
   c: Connection,

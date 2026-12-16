@@ -1,6 +1,6 @@
 import type { CatalogModel } from "./model-catalog";
 import type { Protocol } from "../ui/settings/types";
-import { discoverAcpModels } from "./acp-client.ts";
+import { discoverAcpModels } from "./acp/transport/http.ts";
 
 export async function readJson(
   response: Response,

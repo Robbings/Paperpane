@@ -5,8 +5,8 @@ import { machineTranslationSettings } from '@/translation/machine-providers';
 import { ModelSettingsStore } from "@/data/model-settings";
 import { requestImportOrigin } from "@/document/permissions";
 import { discoverModels, readJson } from "@/ai/model-discovery";
-import { isNativeAcpUrl } from "@/ai/acp-client";
-import { discoverNativeAcpModels } from "@/ai/acp-native-client";
+import { isNativeAcpUrl } from "@/ai/acp/transport/http";
+import { discoverNativeAcpModels } from "@/ai/acp/transport/native";
 import {
   bundledCatalog,
   matchCatalog,

@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createAcpEngine, findAgyBinary } from './acp-engine.mjs';
+import { createAcpEngine, findAgyBinary } from './engine.mjs';
 
-export { findAgyBinary } from './acp-engine.mjs';
+export { findAgyBinary } from './engine.mjs';
 
 const DEFAULT_PORT = 4318;
 const DEFAULT_HOST = '127.0.0.1';

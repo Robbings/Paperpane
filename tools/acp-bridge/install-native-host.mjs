@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { findAgyBinary } from './acp-engine.mjs';
+import { findAgyBinary } from './engine.mjs';
 
 export const NATIVE_HOST_NAME = 'com.paperpane.agy_acp';
 

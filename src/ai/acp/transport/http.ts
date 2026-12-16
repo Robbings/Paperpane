@@ -1,6 +1,6 @@
-import type { CatalogModel } from './model-catalog';
-import type { ModelRequest } from './model-request';
-import type { Usage } from './types';
+import type { CatalogModel } from '../../model-catalog';
+import type { ModelRequest } from '../../model-request';
+import type { Usage } from '../../types';
 
 export const DEFAULT_NATIVE_ACP_HOST = 'com.paperpane.agy_acp';
 export const DEFAULT_NATIVE_ACP_URL = `native://${DEFAULT_NATIVE_ACP_HOST}`;

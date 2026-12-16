@@ -2,7 +2,7 @@ import { webSearchOptions, WebSearchCitations } from './web-search';
 import { chatRequestOptions } from './model-providers';
 import { reasoningBody, outputLimit } from './model-capabilities';
 import { endpointUrl, supportsModelOperation } from "./model-configuration";
-import { streamAcpModel } from "./acp-transport";
+import { streamAcpModel } from "./acp/provider";
 import type { Connection } from "./connection";
 import { hasImportOrigin } from "@/document/permissions";
 import { safeDetail, TranslationError } from "@/translation/errors";

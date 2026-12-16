@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { createAcpEngine } from './acp-engine.mjs';
+import { createAcpEngine } from './engine.mjs';
 
 const MAX_INCOMING_BYTES = 64 * 1024 * 1024;
 const MAX_DELTA_CHARS = 120_000; // Keep every outgoing frame well under Chrome's 1 MB limit.

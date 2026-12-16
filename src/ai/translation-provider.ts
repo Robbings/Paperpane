@@ -1,7 +1,7 @@
 import { networkFailure } from '@/translation/problems';
 import { chatRequestOptions } from './model-providers';
 import { supportsModelOperation, endpointUrl } from './model-configuration';
-import { streamAcpTranslation } from './acp-transport';
+import { streamAcpTranslation } from './acp/provider';
 import { modelSlot, coolModel, recordModelTokens } from '@/ai/limit';
 import type { TranslationDiagnostics, TranslationStageTimings, TranslationTokenUsage } from '@/contracts/translation';
 import { TranslationError, safeDetail } from '@/translation/errors';

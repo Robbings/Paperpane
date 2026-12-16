@@ -11,11 +11,11 @@ import {
   supportsModelOperation,
 } from '../src/ai/model-configuration.ts';
 import { discoverModels } from '../src/ai/model-discovery.ts';
-import { runAcpTurn } from '../src/ai/acp-client.ts';
-import { createAcpBridgeServer } from '../tools/agy-acp-bridge/server.mjs';
-import { createAcpEngine } from '../tools/agy-acp-bridge/acp-engine.mjs';
-import { attachNativeHost, encodeNativeMessage } from '../tools/agy-acp-bridge/native-host.mjs';
-import { unpackedExtensionId } from '../tools/agy-acp-bridge/install-native-host.mjs';
+import { runAcpTurn } from '../src/ai/acp/transport/http.ts';
+import { createAcpBridgeServer } from '../tools/acp-bridge/server.mjs';
+import { createAcpEngine } from '../tools/acp-bridge/engine.mjs';
+import { attachNativeHost, encodeNativeMessage } from '../tools/acp-bridge/native-host.mjs';
+import { unpackedExtensionId } from '../tools/acp-bridge/install-native-host.mjs';
 
 const acpSettings = (baseUrl = 'http://127.0.0.1:4318') => ({
   endpoints: [{ id: 'ep-acp', protocol: 'antigravity-acp', baseUrl, hasKey: true }],
