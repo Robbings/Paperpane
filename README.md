@@ -225,16 +225,14 @@ pnpm build
 
 ## 贡献者
 
-感谢每一位参与纸间开发的朋友。点击头像访问个人主页，或[查看贡献记录](https://github.com/Robbings/Paperpane/graphs/contributors)。
-
 <!-- contributors:start -->
 <table>
   <tr>
-    <td align="center" width="120"><a href="https://github.com/hayantenlic"><img src="https://avatars.githubusercontent.com/u/258928749?s=128" width="64" height="64" alt="" /><br />hayantenlic</a></td>
     <td align="center" width="120"><a href="https://github.com/Robbings"><img src="https://avatars.githubusercontent.com/u/88301764?s=128" width="64" height="64" alt="" /><br />Robbings</a></td>
-    <td align="center" width="120"><a href="https://github.com/ShunyangLiu"><img src="https://avatars.githubusercontent.com/u/128562601?s=128" width="64" height="64" alt="" /><br />ShunyangLiu</a></td>
-    <td align="center" width="120"><a href="https://github.com/umuworld"><img src="https://avatars.githubusercontent.com/u/196526284?s=128" width="64" height="64" alt="" /><br />umuworld</a></td>
     <td align="center" width="120"><a href="https://github.com/whalefal1"><img src="https://avatars.githubusercontent.com/u/123608953?s=128" width="64" height="64" alt="" /><br />whalefal1</a></td>
+    <td align="center" width="120"><a href="https://github.com/ShunyangLiu"><img src="https://avatars.githubusercontent.com/u/128562601?s=128" width="64" height="64" alt="" /><br />ShunyangLiu</a></td>
+    <td align="center" width="120"><a href="https://github.com/hayantenlic"><img src="https://avatars.githubusercontent.com/u/258928749?s=128" width="64" height="64" alt="" /><br />hayantenlic</a></td>
+    <td align="center" width="120"><a href="https://github.com/umuworld"><img src="https://avatars.githubusercontent.com/u/196526284?s=128" width="64" height="64" alt="" /><br />umuworld</a></td>
   </tr>
 </table>
 <!-- contributors:end -->

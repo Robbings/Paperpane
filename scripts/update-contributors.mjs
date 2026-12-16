@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const readme = readFileSync('README.md', 'utf8');
@@ -21,11 +22,25 @@ if (!contributors.size) throw new Error('Empty contributor list');
 
 // An incomplete API response must not erase existing credits. Account IDs survive renames.
 const previous = before[1].split(end)[0];
+const order = new Set();
 for (const [, id] of previous.matchAll(/avatars\.githubusercontent\.com\/u\/(\d+)/g)) {
   if (!contributors.has(Number(id))) throw new Error('Missing contributor ID ' + id);
+  order.add(Number(id));
 }
 
-const people = [...contributors].sort((a, b) => a[1].localeCompare(b[1], 'en'));
+// Keep published positions. If several people join between runs, use their
+// first appearance in main's history, not the API's commit-count ranking.
+if (contributors.size - order.size > 1) {
+  const authors = execFileSync('gh', [
+    'api', '--paginate', 'repos/Robbings/Paperpane/commits?sha=main&per_page=100',
+    '--jq', '.[] | .author.id // empty',
+  ], { encoding: 'utf8' });
+  for (const id of authors.trim().split(/\s+/).reverse().map(Number)) {
+    if (contributors.has(id)) order.add(id);
+  }
+}
+for (const id of contributors.keys()) order.add(id);
+const people = [...order].map(id => [id, contributors.get(id)]);
 const lines = ['<table>'];
 for (let i = 0; i < people.length; i += 5) {
   lines.push('  <tr>');
