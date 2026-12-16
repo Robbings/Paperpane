@@ -19,7 +19,8 @@
   <a href="#安装">安装</a> ·
   <a href="#隐私与费用">隐私与费用</a> ·
   <a href="#常见问题">常见问题</a> ·
-  <a href="docs/DEVELOPMENT.md">参与开发</a>
+  <a href="docs/DEVELOPMENT.md">参与开发</a> ·
+  <a href="#贡献者">贡献者</a>
 </p>
 
 <img src="docs/readme/images/hero.png" width="100%" alt="纸间阅读器：左侧是论文，右侧是逐段对照的中文译文" />
@@ -224,7 +225,19 @@ pnpm build
 
 ## 贡献者
 
-- [@umuworld（Namitoko）](https://github.com/umuworld) 在 [#21](https://github.com/Robbings/Paperpane/pull/21) 中实现了 Antigravity ACP 接入、浏览器原生通信、本机 HTTP 桥接和配套测试。
+感谢每一位参与纸间开发的朋友。点击头像访问个人主页，或[查看贡献记录](https://github.com/Robbings/Paperpane/graphs/contributors)。
+
+<!-- contributors:start -->
+<table>
+  <tr>
+    <td align="center" width="120"><a href="https://github.com/hayantenlic"><img src="https://avatars.githubusercontent.com/u/258928749?s=128" width="64" height="64" alt="" /><br />hayantenlic</a></td>
+    <td align="center" width="120"><a href="https://github.com/Robbings"><img src="https://avatars.githubusercontent.com/u/88301764?s=128" width="64" height="64" alt="" /><br />Robbings</a></td>
+    <td align="center" width="120"><a href="https://github.com/ShunyangLiu"><img src="https://avatars.githubusercontent.com/u/128562601?s=128" width="64" height="64" alt="" /><br />ShunyangLiu</a></td>
+    <td align="center" width="120"><a href="https://github.com/umuworld"><img src="https://avatars.githubusercontent.com/u/196526284?s=128" width="64" height="64" alt="" /><br />umuworld</a></td>
+    <td align="center" width="120"><a href="https://github.com/whalefal1"><img src="https://avatars.githubusercontent.com/u/123608953?s=128" width="64" height="64" alt="" /><br />whalefal1</a></td>
+  </tr>
+</table>
+<!-- contributors:end -->
 
 ## 致谢与许可
 
