@@ -43,7 +43,8 @@ export function LiveReaderPage() {
     return ()=>{live=false;void controller.dispose();};
   },[container,surface]);
   const modelSettings=useModelSettings();
-  const translation=useTranslation(owner,preferences.state.preferences,modelSettings.settings,!modelSettings.loading && !modelSettings.error,preferences.state.local==='saved');
+  const research=useResearch(owner,preferences.state.preferences,modelSettings.settings.revision,preferences.state.local!=='unmodified'&&preferences.state.local!=='failed');
+  const translation=useTranslation(owner,preferences.state.preferences,modelSettings.settings,!modelSettings.loading && !modelSettings.error,preferences.state.local==='saved',passage=>void research.selected(passage,'ask'));
   const state=owner?.reader.getSnapshot().data;
   const renderThumbnail=useCallback((index:number,signal:AbortSignal)=>owner?owner.reader.thumbnail(index,signal):Promise.reject(new Error('尚未就绪')),[owner,state?.sessionId]);
   const openPdfFiles=(files:File[])=>{const file=files.find(isPdfFile);if(!file){owner?.report('请选择 PDF 文件。');return;}setOpenFiles(false);void owner?.openLocalFile(file);};
@@ -53,7 +54,6 @@ export function LiveReaderPage() {
     if(files.length)openPdfFiles(files);
     else if(url){try{window.open(pdfReaderUrl(new URL('reader.html',location.href).href,url),'_blank','noopener');}catch{owner?.report('只能打开 HTTP(S) 的 PDF 链接。');}}
   },!!owner);
-  const research=useResearch(owner,preferences.state.preferences,modelSettings.settings.revision,preferences.state.local!=='unmodified'&&preferences.state.local!=='failed');
   useEffect(()=>{
     const media=window.matchMedia('(prefers-color-scheme: dark)');
     const apply=()=>{
