@@ -76,10 +76,10 @@ async function save() {
 try {
   await page.goto(base + "/options.html#models");
   await add();
-  assert.equal(await page.locator(".pp-provider-preset").count(), 15);
+  assert.equal(await page.locator(".pp-provider-preset").count(), 16);
   assert.equal(
     await page.locator(".pp-provider-preset .pp-provider-logo__mark").count(),
-    15,
+    16,
   );
   await page.screenshot({
     path: resolve(out, "picker.png"),
@@ -108,7 +108,7 @@ try {
   await page.getByRole("button", { name: "返回全部厂商" }).click();
   await page.keyboard.press("Escape");
   console.log(
-    "PASS: 15 branded providers, categories, Chinese search, no-result custom fallback and Qwen regions",
+    "PASS: 16 branded providers, categories, Chinese search, no-result custom fallback and Qwen regions",
   );
   for (const preset of presets.filter((p) => p.provider)) {
     const brand = providerBrands.find((b) => b.id === preset.brand);
@@ -143,10 +143,10 @@ try {
       .getByRole("button", { name: "添加 1 个模型", exact: true })
       .click();
     assert.equal(await page.locator(".pp-model-row").count(), 1);
+    await save();
     await back();
     console.log("PASS: template, matching catalog and model add " + preset.id);
   }
-  await save();
   await page.reload();
   await page.locator(".pp-provider-card").first().waitFor();
   assert.equal(await page.locator(".pp-provider-card").count(), 16);
@@ -166,7 +166,7 @@ try {
     .filter({ has: page.getByText("DeepSeek", { exact: true }) })
     .click();
   assert.equal(await page.locator(".pp-model-row").count(), 1);
-  const toolbar = page.locator(".pp-model-detail-toolbar");
+  const toolbar = page.locator(".pp-settings-bar");
   assert.equal(await page.locator(".pp-set-savebar").count(), 1);
   assert.equal(await toolbar.getByRole("button", { name: "保存", exact: true }).isDisabled(), true);
   for (const name of ["返回模型服务", "移除此供应商", "复制配置", "保存"]) assert.equal(await toolbar.getByRole("button", {name, exact: true}).count(), 1);
@@ -189,24 +189,22 @@ try {
   await toolbar.locator('.pp-set-savebar[data-state="danger"]').waitFor();
   assert.ok((await toolbar.locator('.pp-set-savebar__text').innerText()).length > 0);
   await page.screenshot({path:resolve(out,"detail-invalid.png"),animations:"disabled"});
-  await toolbar.getByRole("button", {name:"放弃",exact:true}).click();
+  await toolbar.getByRole("button", {name:"放弃更改",exact:true}).click();
   assert.equal(await page.getByLabel("API 基础地址", {exact:true}).inputValue(), "https://api.deepseek.com/v1");
   await page.getByLabel("服务名称", {exact: true}).fill("DeepSeek · 布局验证");
   await back();
+  await page.getByRole("dialog").getByRole("button",{name:"保存",exact:true}).click();
   await page.locator(".pp-provider-card").filter({has: page.getByText("DeepSeek · 布局验证", {exact:true})}).click();
   assert.equal(await page.getByLabel("服务名称", {exact:true}).inputValue(), "DeepSeek · 布局验证");
-  assert.equal(await toolbar.getByRole("button", {name:"保存",exact:true}).isEnabled(), true);
-  await page.locator(".pp-settings__nav").getByRole("button",{name:"高级",exact:true}).click();
+  assert.equal(await toolbar.getByRole("button",{name:"保存",exact:true}).isEnabled(), false);
+  await back();
+  await page.getByText("高级设置",{exact:true}).click();
   const timeout = Number(await page.getByLabel("超时",{exact:true}).inputValue()) + 1;
   await page.getByLabel("超时",{exact:true}).fill(String(timeout));
-  assert.equal(await page.locator('.pp-set-savebar[data-layout="floating"]').count(), 1);
-  await page.locator(".pp-settings__nav").getByRole("button",{name:"模型",exact:true}).click();
-  await page.locator(".pp-provider-card").filter({has: page.getByText("DeepSeek · 布局验证", {exact:true})}).click();
-  await save();
-  await page.locator(".pp-settings__nav").getByRole("button",{name:"高级",exact:true}).click();
+  await page.waitForTimeout(800); // Automatic saves debounce for 400 ms. Verify persisted data after reload.
   await page.reload();
-  await page.waitForFunction(expected => [...document.querySelectorAll(".pp-set-row")].find(el => el.querySelector("label")?.textContent.trim() === "超时")?.querySelector("input")?.value === expected, String(timeout));
-  await page.locator(".pp-settings__nav").getByRole("button",{name:"模型",exact:true}).click();
+  await page.getByText("高级设置",{exact:true}).click();
+  assert.equal(await page.getByLabel("超时",{exact:true}).inputValue(),String(timeout));
   await page.locator(".pp-provider-card").filter({has: page.getByText("DeepSeek · 布局验证", {exact:true})}).click();
   await page.evaluate(() => document.documentElement.dataset.theme = "dark");
   await page.screenshot({path:resolve(out,"detail-dark.png"),animations:"disabled"});
@@ -222,10 +220,12 @@ try {
   await toolbar.getByRole("button",{name:"移除此供应商",exact:true}).click();
   await page.getByRole("button",{name:"确认移除",exact:true}).click();
   assert.equal(await page.locator(".pp-provider-card").count(),15);
-  await page.locator(".pp-set-savebar").getByRole("button",{name:"放弃",exact:true}).click();
-  assert.equal(await page.locator(".pp-provider-card").count(),16);
+  await page.waitForTimeout(800); // Automatic saves debounce for 400 ms. Verify persisted data after reload.
+  await page.reload();
+  await page.locator(".pp-provider-card").first().waitFor();
+  assert.equal(await page.locator(".pp-provider-card").count(),15);
   assert.equal(await page.locator("h1").count(),1);
-  console.log("PASS: unified sticky glass actions, tooltips, back preserves draft, global save, deletion/discard and detail layouts");
+  console.log("PASS: unified sticky glass actions, tooltips, save on leave, autosave, deletion and detail layouts");
   await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
   await add();
   await page.screenshot({

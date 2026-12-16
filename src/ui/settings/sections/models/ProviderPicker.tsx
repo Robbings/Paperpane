@@ -11,6 +11,7 @@ const groups = [
   { id: "popular", name: "常用厂商" },
   { id: "more", name: "更多模型厂商" },
   { id: "platform", name: "聚合与推理服务" },
+  { id: "agent", name: "本机 Agent" },
 ];
 export function ProviderPicker({
   onClose,
@@ -26,9 +27,7 @@ export function ProviderPicker({
   const matches = providerBrands.filter(
     (b) =>
       (filter === "all" ||
-        (filter === "platform"
-          ? b.group === "platform"
-          : b.group !== "platform")) &&
+        (filter === "direct" ? ["popular", "more"].includes(b.group) : b.group === filter)) &&
       `${b.name} ${b.website} ${b.keywords}`
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -110,6 +109,7 @@ export function ProviderPicker({
                   ["all", "全部"],
                   ["direct", "模型厂商"],
                   ["platform", "聚合服务"],
+                  ["agent", "本机 Agent"],
                 ].map(([id, label]) => (
                   <button
                     key={id}

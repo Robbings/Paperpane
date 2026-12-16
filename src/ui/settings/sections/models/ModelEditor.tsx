@@ -28,6 +28,7 @@ export function ModelEditor({
   suggestion?: CatalogModel;
   catalogDate: string;
 }) {
+  const agent = endpointProtocol === "antigravity-acp";
   const [value, setValue] = useState(model),
     [error, setError] = useState("");
   const edit = (patch: Partial<ModelConfigView>) =>
@@ -110,11 +111,11 @@ export function ModelEditor({
             value={value.label}
             onChange={(label) => edit({ label })}
           />
-          <TextField
+          {!agent && <TextField
             label="请求模型 ID"
             value={value.modelId}
             onChange={(modelId) => edit({ modelId, catalogRef: undefined })}
-          />
+          />}
           <Select
             label="图片输入"
             value={
@@ -133,6 +134,7 @@ export function ModelEditor({
               edit({ vision: v === "yes", visionKnown: v !== "unknown" })
             }
           />
+          {!agent && <>
           <Select
             label="思考方式"
             value={value.reasoning.kind}
@@ -207,7 +209,8 @@ export function ModelEditor({
               />
             </>
           )}
-          <Select
+          </>}
+          {(!agent || value.reasoning.kind === "effort") && <Select
             label="默认思考设置"
             value={value.defaultReasoning ?? ""}
             options={[
@@ -223,16 +226,16 @@ export function ModelEditor({
               })),
             ]}
             onChange={(v) => edit({ defaultReasoning: v || undefined })}
-          />
+          />}
           {numeric("contextWindow", "上下文容量（tokens）")}
           {numeric("inputLimit", "输入上限（tokens）")}
-          {numeric("maxOutputTokens", "最大输出（tokens）")}
+          {!agent && numeric("maxOutputTokens", "最大输出（tokens）")}
           <Switch
             label="在讨论模型选择器中显示"
             checked={value.showInDiscussion}
             onChange={(showInDiscussion) => edit({ showInDiscussion })}
           />
-          <details>
+          {!agent && <details>
             <summary>高级设置</summary>
             <Select
               label="此模型的 API 格式"
@@ -242,7 +245,7 @@ export function ModelEditor({
                   value: "",
                   label: `跟随端点 · ${protocols.find((p) => p.value === endpointProtocol)?.label}`,
                 },
-                ...protocols,
+                ...protocols.filter(p => p.value !== "antigravity-acp"),
               ]}
               onChange={(v) =>
                 edit({
@@ -253,7 +256,7 @@ export function ModelEditor({
                 })
               }
             />
-          </details>
+          </details>}
           <div className="pp-model-source">
             <small>
               能力来源：

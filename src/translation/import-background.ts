@@ -45,6 +45,9 @@ export function installImportTranslation() {
     if (msg?.type === 'CHECK_TRANSLATION_ORIGIN') {
       void (async () => {
         const u = new URL(msg.url);
+        if (u.protocol === 'native:') {
+          return browser.permissions.contains({ permissions: ['nativeMessaging'] });
+        }
         return (
           ['https:', 'http:'].includes(u.protocol) &&
           browser.permissions.contains({ origins: [u.protocol + '//' + u.hostname + '/*'] })

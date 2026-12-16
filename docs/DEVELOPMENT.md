@@ -26,6 +26,13 @@ pnpm build:edge
 
 模型设置测试命令为 `pnpm test:models`。
 
+### Antigravity (ACP · 本机) 接入
+
+先安装并登录官方 Google Antigravity CLI（`agy`），在「添加供应商 → 本机 Agent」选择 Antigravity。点击「添加模型 → 获取模型列表」，选择具体模型或「跟随 Antigravity 默认模型」。指定的模型不可用时请求会停止。
+
+- 浏览器原生直连使用可选的 `nativeMessaging` 权限。在源码目录运行一次 `pnpm bridge:install-native`，卸载用 `pnpm bridge:uninstall-native`。移动源码目录或从旧版桥接升级后请重新注册。
+- 网页预览可选择本机 HTTP 桥接。运行 `pnpm bridge:acp` 并填入终端显示的地址和 Token。详见 [桥接配置](../tools/acp-bridge/README.md)。
+
 ## 浏览器 PDF 入口
 
 加载或重新加载扩展后，刷新 arXiv 论文详情页，在右侧 PDF 链接下点击「用纸间打开 PDF」。扩展会在新标签页下载并显示该论文，同时加入本机文献库；可以从阅读器左上角返回文献库。刷新阅读器会读取已保存的 PDF，重复导入同一文件不会创建重复条目。

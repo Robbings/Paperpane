@@ -92,7 +92,7 @@ export const FONT_SIZE = { min: 14, max: 24, default: 16 } as const;
 
 // ---- B. Configuration: one draft, saved as a whole against a revision ----------------
 
-export type Protocol = 'openai-responses' | 'openai-chat' | 'anthropic' | 'gemini';
+export type Protocol = 'openai-responses' | 'openai-chat' | 'anthropic' | 'gemini' | 'antigravity-acp';
 
 /** A stored secret is never read back: keep it, clear it, or replace it with a new one. */
 export type SecretEdit = { kind: 'keep' } | { kind: 'clear' } | { kind: 'replace'; value: string };

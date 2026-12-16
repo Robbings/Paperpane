@@ -25,7 +25,7 @@ export function AdvancedSection({ runtime, onChange, problems }: AdvancedSection
       <SettingRow
         label="超时"
         htmlFor={timeoutId}
-        hint={`一次请求最长等待的时间，${RUNTIME_LIMITS.timeout.min}–${RUNTIME_LIMITS.timeout.max} 秒`}
+        hint={`API 请求最长等待时间，本机 Agent 从收到首个进度后计算空闲时间，${RUNTIME_LIMITS.timeout.min}–${RUNTIME_LIMITS.timeout.max} 秒`}
         error={problems.get('runtime.timeoutSec')}
       >
         <span className="pp-set-number">
@@ -40,7 +40,7 @@ export function AdvancedSection({ runtime, onChange, problems }: AdvancedSection
       </SettingRow>
       <SettingRow
         label="输出长度上限"
-        hint="每次回答最多生成的 token 数"
+        hint="API 模型每次回答最多生成的 token 数。本机 Agent 自行管理输出长度。"
         error={problems.get('runtime.maxOutputTokens')}
         stacked
       >

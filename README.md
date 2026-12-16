@@ -222,6 +222,10 @@ pnpm build
 
 开发环境、目录结构和测试方式见 [开发说明](docs/DEVELOPMENT.md)。
 
+## 贡献者
+
+- [@umuworld（Namitoko）](https://github.com/umuworld) 在 [#21](https://github.com/Robbings/Paperpane/pull/21) 中实现了 Antigravity ACP 接入、浏览器原生通信、本机 HTTP 桥接和配套测试。
+
 ## 致谢与许可
 
 纸间使用了 [PDF.js](https://github.com/mozilla/pdf.js)、[WXT](https://wxt.dev)、[React](https://react.dev)、[Vditor](https://github.com/Vanessa219/vditor)、[ONNX Runtime Web](https://github.com/microsoft/onnxruntime)、[PP-PicoDet 版面模型](https://huggingface.co/PaddlePaddle/PicoDet-S_layout_17cls)、[models.dev](https://models.dev) 和 [Lobe Icons](https://github.com/lobehub/lobe-icons)，各自的许可证见 `public/licenses/`。

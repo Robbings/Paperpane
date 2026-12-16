@@ -268,7 +268,8 @@ test("input/output planning reserves the configured reasoning budget and caps gl
 });
 
 test("provider templates have unique identities, usable catalogs and separate Qwen regions", () => {
-  assert.equal(providerBrands.length, 15);
+  assert.equal(providerBrands.length, 16);
+  assert.equal(providerBrands.find(b => b.id === "antigravity").group, "agent");
   assert.equal(new Set(presets.map((p) => p.id)).size, presets.length);
   for (const p of presets.filter((p) => p.provider)) {
     assert.equal(new URL(p.url).protocol, "https:");

@@ -1,6 +1,7 @@
 import { networkFailure } from '@/translation/problems';
 import { chatRequestOptions } from './model-providers';
 import { supportsModelOperation, endpointUrl } from './model-configuration';
+import { streamAcpTranslation } from './acp/provider';
 import { modelSlot, coolModel, recordModelTokens } from '@/ai/limit';
 import type { TranslationDiagnostics, TranslationStageTimings, TranslationTokenUsage } from '@/contracts/translation';
 import { TranslationError, safeDetail } from '@/translation/errors';
@@ -111,6 +112,8 @@ async function streamTranslationAttempt(
   const responses = connection.endpoint.protocol === 'openai-responses';
   if (!supportsModelOperation(connection.endpoint.protocol, 'translation'))
     throw new TranslationError('当前翻译暂不支持此接口协议。', false, true);
+  if (connection.endpoint.protocol === 'antigravity-acp')
+    return streamAcpTranslation(connection, messages, signal, onText, context, slotRequestedAt);
   const base = endpointUrl(connection.endpoint.baseUrl);
   const url = base + (responses ? '/responses' : '/chat/completions');
   if (!(await hasImportOrigin(url)))

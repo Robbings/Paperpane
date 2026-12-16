@@ -1,4 +1,4 @@
-import { endpointUrl, isModelProtocol } from '@/ai/model-configuration';
+import { endpointUrl, isAcpProtocol, isModelProtocol, isNativeAcpUrl, isValidAcpUrl } from '@/ai/model-configuration';
 import { modelProblems } from '@/ai/model-capabilities';
 import type { SettingsView } from '@/ui/settings/types';
 import type { OverviewCardDef } from '@/ui/reader/overview/types';
@@ -36,9 +36,11 @@ export function config(input: Config): Config {
   const secrets: Record<string, string> = {};
   const urls = endpoints.map(e => {
     valid(typeof e.name === 'string' && typeof e.baseUrl === 'string' && !e.id.startsWith(API) && isModelProtocol(e.protocol));
+    const normalized = endpointUrl(e.baseUrl);
+    valid(isAcpProtocol(e.protocol) ? isValidAcpUrl(normalized) : !isNativeAcpUrl(normalized));
     secrets[e.id] = Object.hasOwn(keys, e.id) ? keys[e.id]! : '';
     return { id: e.id, name: e.name, protocol: e.protocol, presetId: e.presetId,
-      baseUrl: endpointUrl(e.baseUrl), hasKey: !!secrets[e.id] };
+      baseUrl: normalized, hasKey: !!secrets[e.id] };
   });
   const services = translationApis.map(api => {
     valid(typeof api.name === 'string' && typeof api.kind === 'string' && api.options &&

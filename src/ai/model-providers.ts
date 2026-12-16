@@ -5,6 +5,7 @@ export const protocols: { value: Protocol; label: string }[] = [
   { value: "openai-chat", label: "OpenAI Chat Completions" },
   { value: "anthropic", label: "Anthropic Messages" },
   { value: "gemini", label: "Gemini 原生" },
+  { value: "antigravity-acp", label: "Antigravity (ACP · 本机)" },
 ];
 
 export interface ProviderBrand {
@@ -13,10 +14,19 @@ export interface ProviderBrand {
   website: string;
   description: string;
   keywords: string;
-  group: "popular" | "more" | "platform";
+  group: "popular" | "more" | "platform" | "agent";
   color: string;
 }
 export const providerBrands: ProviderBrand[] = [
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    website: "本机 Agent · ACP",
+    description: "使用已登录的 agy CLI",
+    keywords: "google 谷歌 反重力 agy acp 本机",
+    group: "agent",
+    color: "#4285f4",
+  },
   {
     id: "openai",
     name: "OpenAI",
@@ -292,6 +302,14 @@ export const presets: ProviderPreset[] = [
     name: "Groq",
     protocol: "openai-chat",
     url: "https://api.groq.com/openai/v1",
+  },
+  {
+    id: "antigravity-acp",
+    brand: "antigravity",
+    provider: "",
+    name: "Antigravity",
+    protocol: "antigravity-acp",
+    url: "native://com.paperpane.agy_acp",
   },
   {
     id: "custom",

@@ -2,6 +2,7 @@ import { webSearchOptions, WebSearchCitations } from './web-search';
 import { chatRequestOptions } from './model-providers';
 import { reasoningBody, outputLimit } from './model-capabilities';
 import { endpointUrl, supportsModelOperation } from "./model-configuration";
+import { streamAcpModel } from "./acp/provider";
 import type { Connection } from "./connection";
 import { hasImportOrigin } from "@/document/permissions";
 import { safeDetail, TranslationError } from "@/translation/errors";
@@ -14,6 +15,7 @@ export async function streamModel(
   signal: AbortSignal,
 ): Promise<Usage> {
   if (!supportsModelOperation(c.endpoint.protocol, "generation")) throw new TranslationError("模型接口暂不可用。", false, true);
+  if (c.endpoint.protocol === "antigravity-acp") return streamAcpModel(c, input, signal);
   const queuedSignal = input.queueSignal ? AbortSignal.any([signal, input.queueSignal]) : signal;
   return modelSlot(c, queuedSignal, async () => {
     try {
