@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createAcpEngine, findAgyBinary } from './engine.mjs';
+import { createAcpEngine } from './engine.mjs';
 
-export { findAgyBinary } from './engine.mjs';
+export { findAgyBinary } from './agents/antigravity.mjs';
 
 const DEFAULT_PORT = 4318;
 const DEFAULT_HOST = '127.0.0.1';
@@ -60,6 +60,7 @@ export function createAcpBridgeServer(options = {}) {
   const port = options.port ?? DEFAULT_PORT;
   const token = options.token ?? loadOrCreateToken(options);
   const engine = createAcpEngine(options);
+  const active = new Map();
 
   const setCorsHeaders = (req, res) => {
     const origin = req.headers.origin;
@@ -154,7 +155,7 @@ export function createAcpBridgeServer(options = {}) {
 
       if (req.method === 'POST' && url.pathname === '/acp/cancel') {
         const body = await readJsonBody(req);
-        if (typeof body.sessionId === 'string') engine.cancel(body.sessionId);
+        if (typeof body.requestId === 'string') active.get(body.requestId)?.abort();
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -162,6 +163,13 @@ export function createAcpBridgeServer(options = {}) {
       if (req.method === 'POST' && url.pathname === '/acp/turn') {
         const body = await readJsonBody(req);
         const controller = new AbortController();
+        const id = body.requestId ?? crypto.randomUUID();
+        if (typeof id !== 'string' || active.has(id)) {
+          sendJson(res, 409, { error: { message: '无效或重复的请求标识' } });
+          return;
+        }
+        active.set(id, controller);
+        if (res.destroyed) controller.abort();
         let headersSent = false;
         let finished = false;
 
@@ -225,6 +233,8 @@ export function createAcpBridgeServer(options = {}) {
             }
           }
         } finally {
+          active.delete(id);
+          if (!res.writableEnded && !res.destroyed) res.end();
           res.off('close', onClose);
         }
         return;
@@ -301,7 +311,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(`  服务地址 (API 地址) : http://${host}:${boundPort}`);
       console.log(`  本地密钥 (API 密钥) : ${token}`);
       console.log(`  agy 可执行文件      : ${agyCommand}`);
-      console.log(`  安全隔离模式        : --sandbox + 空工作目录 + 自动拒绝写/命令权限`);
+      console.log(`  安全隔离模式        : --sandbox + 空工作目录 + 拒绝收到的权限申请`);
       console.log('────────────────────────────────────────────────────────');
       console.log('  提示：也可运行 pnpm bridge:install-native 启用原生直连（免开终端、免填 Token）。');
       console.log('  按 Ctrl+C 停止服务。');

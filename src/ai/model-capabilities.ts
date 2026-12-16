@@ -1,3 +1,6 @@
+import { agentFor, assertLocalAcpUrl } from './acp/registry.ts';
+import { observedWindow } from './acp/capabilities.ts';
+import type { Connection } from './connection';
 import { providerBrand } from "./model-providers.ts";
 import type {
   ModelConfigView,
@@ -58,6 +61,16 @@ export function lowestEffort(values: readonly string[]): string | undefined {
     if (values.includes(candidate)) return candidate;
   }
   return values[0];
+}
+
+export function requestBudget(c: Connection) {
+  const agent = agentFor(c.endpoint.protocol);
+  const requested = agent ? undefined : c.view.runtime.maxOutputTokens;
+  const measured = agent && observedWindow(assertLocalAcpUrl(c.endpoint.baseUrl), c.model.modelId);
+  const window = measured && !c.model.overrides?.includes('contextWindow')
+    ? Math.min(measured, c.model.inputLimit ?? Infinity)
+    : contextLimit(c.model);
+  return { window, requested, agentManaged: !!agent };
 }
 
 export function contextLimit(m: ModelConfigView) {

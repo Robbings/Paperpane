@@ -28,10 +28,10 @@ pnpm build:edge
 
 ### Antigravity (ACP · 本机) 接入
 
-如需直接使用本机已登录的 Google Antigravity CLI（`agy`）额度代替单独购买 API，可选择供应商模板中的 **「Antigravity (ACP · 本机)」**（协议 `antigravity-acp`）：
+先安装并登录官方 Google Antigravity CLI（`agy`），在「添加供应商 → 本机 Agent」选择 Antigravity。点击「添加模型 → 获取模型列表」，选择具体模型或「跟随 Antigravity 默认模型」。指定的模型不可用时请求会停止。
 
-- **推荐：浏览器原生直连（Native Messaging）**：运行一次 `pnpm bridge:install-native`（卸载用 `pnpm bridge:uninstall-native`），在设置中使用默认地址 `native://com.paperpane.agy_acp`（留空密钥）。Chrome / Edge 会在授予可选的 `nativeMessaging` 权限后按需拉起本机官方 `agy acp --stdio --sandbox` 进程，闲置或关闭浏览器后自动退出，无需常驻进程、本地端口或 Token。
-- **备用：本机 HTTP 桥接**：适合 `localhost` 网页预览，运行 `pnpm bridge:acp` 并将地址设为 `http://127.0.0.1:4318`、填入终端输出的本地 Token。详见 `tools/acp-bridge/README.md`。
+- 浏览器原生直连使用可选的 `nativeMessaging` 权限。在源码目录运行一次 `pnpm bridge:install-native`，卸载用 `pnpm bridge:uninstall-native`。移动源码目录或从旧版桥接升级后请重新注册。
+- 网页预览可选择本机 HTTP 桥接。运行 `pnpm bridge:acp` 并填入终端显示的地址和 Token。详见 [桥接配置](../tools/acp-bridge/README.md)。
 
 ## 浏览器 PDF 入口
 

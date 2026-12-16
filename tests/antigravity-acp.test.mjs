@@ -11,6 +11,7 @@ import {
   supportsModelOperation,
 } from '../src/ai/model-configuration.ts';
 import { discoverModels } from '../src/ai/model-discovery.ts';
+import { assertLocalAcpUrl } from '../src/ai/acp/registry.ts';
 import { runAcpTurn } from '../src/ai/acp/transport/http.ts';
 import { createAcpBridgeServer } from '../tools/acp-bridge/server.mjs';
 import { createAcpEngine } from '../tools/acp-bridge/engine.mjs';
@@ -46,7 +47,7 @@ test('antigravity-acp routing supports all features with native:// or loopback U
   }
 
   assert.equal(endpointUrl('native://com.paperpane.agy_acp/'), 'native://com.paperpane.agy_acp');
-  assert.equal(endpointUrl('http://127.0.0.1:4318/acp/turn'), 'http://127.0.0.1:4318');
+  assert.equal(assertLocalAcpUrl('http://127.0.0.1:4318/acp/turn'), 'http://127.0.0.1:4318');
   assert.throws(
     () => resolveConfiguredModel(acpSettings('https://remote.example.com'), undefined, 'discuss'),
     /本机回环|原生直连/,
@@ -162,7 +163,7 @@ rl.on('line', (line) => {
   }
 
   if (msg.method === 'session/set_config_option') {
-    send({ jsonrpc: '2.0', id: msg.id, result: { configOptions: [] } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }] } });
     return;
   }
 
@@ -293,7 +294,8 @@ test('local ACP bridge handles auth, origin checks, model discovery, streaming, 
       'test-token-1234567890',
       new AbortController().signal,
     );
-    assert.equal(models.length, 2);
+    assert.equal(models.length, 3);
+    assert.equal(models.at(-1).modelId, 'default');
     assert.equal(models[0].modelId, 'gemini-4-neon');
     assert.equal(models[0].protocol, 'antigravity-acp');
     assert.equal(models[0].vision, true);
@@ -327,7 +329,7 @@ test('local ACP bridge handles auth, origin checks, model discovery, streaming, 
     assert.equal(usage1.input, 100);
     assert.equal(usage1.output, 12);
 
-    // 4. Turn 2 reuses the SAME ACP session (acp-2) even if assistant text had citation normalization
+    // 4. Turn 2 reuses the SAME ACP session (acp-2) when all messages match
     let out2 = '';
     await runAcpTurn({
       baseUrl,
@@ -345,7 +347,7 @@ test('local ACP bridge handles auth, origin checks, model discovery, streaming, 
             text: 'First question',
             images: ['data:image/png;base64,iVBORw0KGgo='],
           },
-          { role: 'assistant', text: 'Normalized assistant reply [^s1]' },
+          { role: 'assistant', text: out1 },
           { role: 'user', text: 'Follow up question' },
         ],
         onText: (d) => {

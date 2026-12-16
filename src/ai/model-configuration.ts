@@ -1,3 +1,5 @@
+import { agentFor, assertLocalAcpUrl, parseNativeAcpHost, isNativeAcpUrl } from './acp/registry.ts';
+export { isNativeAcpUrl };
 import type { FeatureId, Protocol, SettingsView } from '../ui/settings/types';
 
 export type ModelOperation = 'generation' | 'translation';
@@ -13,31 +15,16 @@ const adapters = {
 } satisfies Record<Protocol, Record<ModelOperation, boolean>>;
 
 export function isAcpProtocol(value: string): value is 'antigravity-acp' {
-  return value === 'antigravity-acp';
+  return !!agentFor(value);
 }
 
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-const NATIVE_HOST_RE = /^[a-z0-9_]+(\.[a-z0-9_]+)+$/;
-
-export function isNativeAcpUrl(raw: string): boolean {
-  return cleanPasted(raw).toLowerCase().startsWith('native://');
-}
-
-export function isLoopbackUrl(raw: string): boolean {
+export function isValidAcpUrl(raw: string) {
   try {
-    return LOOPBACK_HOSTS.has(new URL(cleanPasted(raw)).hostname);
+    assertLocalAcpUrl(cleanPasted(raw));
+    return true;
   } catch {
     return false;
   }
-}
-
-export function isValidAcpUrl(raw: string): boolean {
-  const cleaned = cleanPasted(raw);
-  if (isNativeAcpUrl(cleaned)) {
-    const match = /^native:\/\/([a-z0-9_.]+)\/?$/i.exec(cleaned);
-    return !!match?.[1] && NATIVE_HOST_RE.test(match[1].toLowerCase());
-  }
-  return isLoopbackUrl(cleaned);
 }
 
 export function isModelProtocol(value: string): value is Protocol {
@@ -60,18 +47,14 @@ export function cleanPasted(raw: string): string {
 export function endpointUrl(raw: string, { allowLegacyHttp = false } = {}): string {
   const cleaned = cleanPasted(raw);
   if (isNativeAcpUrl(cleaned)) {
-    const match = /^native:\/\/([a-z0-9_.]+)\/?$/i.exec(cleaned);
-    const host = match?.[1]?.toLowerCase() ?? '';
-    if (!NATIVE_HOST_RE.test(host))
-      throw new Error('原生直连地址格式应为 native://com.paperpane.agy_acp。');
-    return `native://${host}`;
+    return 'native://' + parseNativeAcpHost(cleaned);
   }
   const url = new URL(cleaned);
   if (url.username || url.password || url.search || url.hash || !['http:', 'https:'].includes(url.protocol))
     throw new Error('接口地址应为不含凭据、查询参数的 HTTP(S) 地址。');
   if (url.protocol === 'http:' && !allowLegacyHttp && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
     throw new Error('远程模型接口必须使用 HTTPS。本机模型可使用 HTTP。');
-  return url.href.replace(/\/$/, '').replace(/\/(?:chat\/completions|responses|messages|acp(?:\/(?:turn|models|cancel|health))?)$/, '').replace(/\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/, '');
+  return url.href.replace(/\/$/, '').replace(/\/(?:chat\/completions|responses|messages)$/, '').replace(/\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/, '');
 }
 
 /** Shared routing for configuration status and actual requests. No I/O or secrets. */

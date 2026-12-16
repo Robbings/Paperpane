@@ -30,6 +30,7 @@
     "zip:edge": "wxt zip -b edge --mv3",
     "typecheck": "wxt prepare && tsc --noEmit",
     "postinstall": "wxt prepare",
+    "test:acp": "node tests/acp-extension.mjs",
     "test:models": "node tests/model-settings-extension.mjs",
     "test:providers": "node --experimental-strip-types tests/model-providers-browser.mjs",
     "preview:models": "pnpm build && node scripts/build-settings-preview.mjs"

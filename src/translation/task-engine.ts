@@ -5,7 +5,7 @@ import type {
   SentenceTranslation,
 } from '@/contracts/translation';
 import {
-  contextLimit,
+  requestBudget,
   translationOutputLimit,
   translationReasoningPlan,
 } from '@/ai/model-capabilities';
@@ -72,7 +72,7 @@ export function prepareTranslation(
     promptVersion: PROMPT_VERSION,
   };
 
-  const windowTokens = contextLimit(c.model);
+  const { window: windowTokens, requested } = requestBudget(c);
   const translateRoute = c.view.features.find((f) => f.feature === 'translate');
   const plan = translationReasoningPlan(c.endpoint.protocol, c.model, {
     presetId: c.endpoint.presetId,
@@ -82,7 +82,7 @@ export function prepareTranslation(
   });
   const outTokens = translationOutputLimit(
     c.model,
-    runtime.maxOutputTokens,
+    requested,
     plan.reservesThinking,
     windowTokens,
   );

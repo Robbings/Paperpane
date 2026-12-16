@@ -1,3 +1,4 @@
+import { agentFor, isNativeAcpUrl, nativeUrl } from "@/ai/acp/registry";
 import { ModelSelect as Select } from "./models/ModelSelect";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -97,6 +98,8 @@ export function ModelsSection({
   const operation = useRef<AbortController | null>(null),
     endpoint = view.endpoints.find((e) => e.id === active),
     models = view.models.filter((m) => m.endpointId === active);
+  const agent = agentFor(endpoint?.protocol);
+  const native = !!agent && isNativeAcpUrl(endpoint!.baseUrl);
   const signature = JSON.stringify([active, view.endpoints, view.models]);
   useEffect(() => {
     operation.current?.abort();
@@ -149,26 +152,6 @@ export function ModelsSection({
   }
   function addEndpoint(p: (typeof presets)[number]) {
     const id = crypto.randomUUID();
-    const initialModels: ModelConfigView[] =
-      p.protocol === "antigravity-acp"
-        ? [
-            {
-              id: crypto.randomUUID(),
-              endpointId: id,
-              modelId: "gemini-4-neon",
-              label: "Antigravity · Gemini 4 Neon",
-              vision: true,
-              visionKnown: true,
-              reasoning: { kind: "effort", values: ["low", "medium", "high", "xhigh"] },
-              defaultReasoning: "high",
-              contextWindow: 1_048_576,
-              maxOutputTokens: 65_536,
-              showInDiscussion: true,
-              metadataSource: "endpoint",
-              overrides: [],
-            },
-          ]
-        : [];
     // A new provider is this page's draft until it is saved.
     page.edit({
       ...view,
@@ -184,8 +167,6 @@ export function ModelsSection({
           key: { kind: "keep" },
         },
       ],
-      models: [...view.models, ...initialModels],
-      defaultModelId: view.defaultModelId ?? (view.models.length === 0 ? initialModels[0]?.id ?? null : null),
     });
     setAdding(false);
     setActive(id);
@@ -236,9 +217,18 @@ export function ModelsSection({
       setMessage("目录已更新");
     });
   }
+  function discover() {
+    if (!endpoint) return;
+    setChosen([]);
+    setDiscovered([]);
+    void run(signal => fetchEndpointModels(endpoint, catalog, signal), rows => {
+      setDiscovered(rows);
+      setMessage(agent ? "已连接 " + agent.name : "找到 " + rows.length + " 个模型");
+    });
+  }
   function openPicker() {
     setCapability("all");
-    setSource(endpoint?.protocol === "antigravity-acp" ? "endpoint" : "catalog");
+    setSource(agent ? "endpoint" : "catalog");
     setBrand(
       presets.find((p) => p.id === endpoint?.presetId)?.provider || "openai",
     );
@@ -262,7 +252,11 @@ export function ModelsSection({
     if (!endpoint) return;
     const fresh = items.filter((m) => !already(m));
     void run(
-      (signal) => completeCapabilities(fresh, catalog, signal),
+      (signal) => agent ? Promise.resolve(fresh.map(item => {
+        const match = catalog.models.find(m => m.modelId === item.modelId && m.provider === "google");
+        return item.modelId !== "default" && match && item.contextWindow === undefined
+          ? { ...item, contextWindow: match.contextWindow } : item;
+      })) : completeCapabilities(fresh, catalog, signal),
       (completed) => {
         const added = completed.map((m) => newModel(endpoint.id, m, catalog.updatedAt));
         page.edit({
@@ -425,62 +419,52 @@ export function ModelsSection({
                   onChange={(name) => patch({ name })}
                 />
               </SettingRow>
+              {agent ? <>
+                <SettingRow label="连接方式">
+                  <FieldSelect
+                    label="连接方式"
+                    value={native ? "native" : "http"}
+                    options={[
+                      { value: "native", label: "浏览器原生直连" },
+                      { value: "http", label: "本机 HTTP 桥接" },
+                    ]}
+                    onChange={mode => patch({ baseUrl: mode === "native" ? nativeUrl : agent.http, key: { kind: "clear" } })}
+                    block
+                  />
+                </SettingRow>
+                {native && <p className="pp-model-caption">
+                  请先安装并登录 agy，在 Paperpane 源码目录运行一次 <code>pnpm bridge:install-native</code>，再授权浏览器连接。本机桥接仍会通过 Agent 将内容发送给模型服务。
+                </p>}
+              </> : (
               <SettingRow
                 label="API 格式"
-                hint="选择服务商支持的接口格式。Anthropic、Gemini 原生格式支持讨论、解释和概览；OpenAI 兼容格式与本机 Antigravity (ACP) 均支持完整功能与翻译。"
+                hint="选择服务商支持的接口格式。Anthropic、Gemini 原生格式支持讨论、解释和概览；翻译可使用 OpenAI 兼容格式或本机 Agent。"
               >
                 <FieldSelect
                   label="API 格式"
                   value={endpoint.protocol}
-                  options={protocols}
+                  options={protocols.filter(p => !agentFor(p.value))}
                   onChange={(protocol) => patch({ protocol })}
                   block
                 />
               </SettingRow>
+              )}
+              {!native && <>
               <SettingRow
                 label="API 地址"
-                hint={
-                  endpoint.protocol === "antigravity-acp"
-                    ? endpoint.baseUrl.trim().toLowerCase().startsWith("native://")
-                      ? "浏览器原生直连（Native Messaging），无需手动开终端、无需后台常驻。首次使用运行一次 pnpm bridge:install-native 即可。"
-                      : "当前为本机 HTTP 端口桥接模式；可点下方按钮切换为浏览器原生直连（native://com.paperpane.agy_acp），免开终端免填 Token。"
-                    : `填写基础地址，请求会追加 ${endpoint.protocol === "anthropic" ? "/messages" : endpoint.protocol === "gemini" ? "/models/模型ID:streamGenerateContent" : endpoint.protocol === "openai-responses" ? "/responses" : "/chat/completions"}。修改地址后需重新填写密钥。`
-                }
+                hint={agent ? "仅支持本机回环地址。运行 pnpm bridge:acp 后填写本地地址。" : `填写基础地址，请求会追加 ${endpoint.protocol === "anthropic" ? "/messages" : endpoint.protocol === "gemini" ? "/models/模型ID:streamGenerateContent" : endpoint.protocol === "openai-responses" ? "/responses" : "/chat/completions"}。修改地址后需重新填写密钥。`}
               >
-                <div className="pp-model-detail-key">
-                  <TextField
-                    label="API 基础地址"
-                    hideLabel
-                    value={endpoint.baseUrl}
-                    onChange={(baseUrl) => patch({ baseUrl })}
-                    placeholder={endpoint.protocol === "antigravity-acp" ? "native://com.paperpane.agy_acp" : "https://api.example.com/v1"}
-                  />
-                  {endpoint.protocol === "antigravity-acp" &&
-                    !endpoint.baseUrl.trim().toLowerCase().startsWith("native://") && (
-                      <Button
-                        size="sm"
-                        variant="quiet"
-                        onClick={() =>
-                          patch({
-                            baseUrl: "native://com.paperpane.agy_acp",
-                            key: { kind: "clear" },
-                          })
-                        }
-                      >
-                        切换为原生直连
-                      </Button>
-                    )}
-                </div>
+                <TextField
+                  label="API 基础地址"
+                  hideLabel
+                  value={endpoint.baseUrl}
+                  onChange={(baseUrl) => patch({ baseUrl })}
+                  placeholder={agent?.http ?? "https://api.example.com/v1"}
+                />
               </SettingRow>
               <SettingRow
                 label="API 密钥"
-                hint={
-                  endpoint.protocol === "antigravity-acp"
-                    ? endpoint.baseUrl.trim().toLowerCase().startsWith("native://")
-                      ? "原生直连模式无需填写密钥（留空即可）。"
-                      : "HTTP 端口模式需填写启动 pnpm bridge:acp 时终端显示的本地 Token。"
-                    : "留空保留原密钥。模型同步会按所选方式上传密钥。"
-                }
+                hint={agent ? "填写本机桥接程序显示的 Token。启用模型同步后也会同步此密钥。" : "留空保留原密钥。模型同步会按所选方式上传密钥。"}
               >
                 <div className="pp-model-detail-key">
                   <TextField
@@ -492,16 +476,11 @@ export function ModelsSection({
                       endpoint.key.kind === "replace" ? endpoint.key.value : ""
                     }
                     placeholder={
-                      endpoint.protocol === "antigravity-acp" &&
-                      endpoint.baseUrl.trim().toLowerCase().startsWith("native://")
-                        ? "原生直连模式无需填写"
-                        : endpoint.key.kind === "clear"
-                          ? "保存后清除密钥"
-                          : endpoint.hadKey && endpoint.key.kind === "keep"
-                            ? "已设置，留空保持原密钥"
-                            : endpoint.protocol === "antigravity-acp"
-                              ? "填写本地桥接 Token"
-                              : "填写 API Key"
+                      endpoint.key.kind === "clear"
+                        ? "保存后清除密钥"
+                        : endpoint.hadKey && endpoint.key.kind === "keep"
+                          ? "已设置，留空保持原密钥"
+                          : "填写 API Key"
                     }
                     onChange={(value) =>
                       patch({
@@ -526,10 +505,15 @@ export function ModelsSection({
                   />
                 </div>
               </SettingRow>
+              </>}
+              {agent && <SettingRow label="连接状态">
+                <span>{discovered.length ? "已连接" : "待检测"}</span>
+                <Button size="sm" variant="quiet" disabled={busy} onClick={discover}>检测连接</Button>
+              </SettingRow>}
             </SettingGroup>
             <SettingGroup
               title="模型"
-              hint="能力来自公开目录，仅供参考；可用右侧的测试确认"
+              hint={agent ? "从当前账户读取模型列表。只有选择跟随默认模型时，才使用 Agent 的默认设置。" : "能力来自公开目录，仅供参考；可用右侧的测试确认"}
               actions={
                 <div className="pp-model-actions">
                   <span className="pp-model-detail-count">{models.length}</span>
@@ -657,7 +641,7 @@ export function ModelsSection({
               </Button>
             ) : (
               <Button
-                disabled={!chosen.length}
+                disabled={busy || !chosen.length}
                 onClick={() =>
                   addItems(rawItems.filter((m) => chosen.includes(identity(m))))
                 }
@@ -673,7 +657,7 @@ export function ModelsSection({
             ["catalog", "常用模型"],
             ["endpoint", "此端点模型"],
             ["manual", "手动添加"],
-          ].map(([id, label]) => (
+          ].filter(([id]) => !agent || id === "endpoint").map(([id, label]) => (
             <button
               role="tab"
               aria-selected={source === id}
@@ -742,16 +726,7 @@ export function ModelsSection({
               ) : (
                 <Button
                   disabled={busy}
-                  onClick={() =>
-                    endpoint &&
-                    run(
-                      (s) => fetchEndpointModels(endpoint, catalog, s),
-                      (v) => {
-                        setDiscovered(v);
-                        setMessage(`找到 ${v.length} 个模型`);
-                      },
-                    )
-                  }
+                  onClick={discover}
                 >
                   获取模型列表
                 </Button>
@@ -802,8 +777,8 @@ export function ModelsSection({
             {!items.length && (
               <p className="pp-model-caption">
                 {source === "endpoint" && !discovered.length
-                  ? "点击获取，或者从常用目录添加。"
-                  : "没有匹配的模型，可尝试其他关键词或手动添加。"}
+                  ? agent ? "点击获取模型列表，再选择要添加的模型。" : "点击获取，或者从常用目录添加。"
+                  : agent ? "没有匹配的模型。" : "没有匹配的模型，可尝试其他关键词或手动添加。"}
               </p>
             )}
           </>

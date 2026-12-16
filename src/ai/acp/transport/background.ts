@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 
-const HOST_NAME_RE = /^[a-z0-9_]+(\.[a-z0-9_]+)+$/;
+import { antigravity } from '../registry';
 const IDLE_DISCONNECT_MS = 10 * 60 * 1000;
 
 interface PendingRequest {
@@ -73,7 +73,13 @@ export function installAcpNativeBridge() {
       try {
         entry.clientPort.postMessage(msg);
       } catch {
+        // The page can close between receiving a delta and forwarding it.
         conn.pending.delete(id);
+        try {
+          conn.port.postMessage({ id, type: 'cancel' });
+        } catch {}
+        scheduleIdleClose(conn);
+        return;
       }
       if (
         msg.type === 'done' ||
@@ -107,7 +113,9 @@ export function installAcpNativeBridge() {
   };
 
   browser.runtime.onConnect.addListener((clientPort) => {
-    if (clientPort.name !== 'paperpane-acp') return;
+    if (clientPort.name !== 'paperpane-acp' || clientPort.sender?.id !== browser.runtime.id ||
+        !clientPort.sender.url?.startsWith(browser.runtime.getURL('/'))) return;
+    let disconnected = false;
     const owned = new Map<string, { hostName: string; sessionId?: string }>();
 
     clientPort.onMessage.addListener((raw: unknown) => {
@@ -119,8 +127,8 @@ export function installAcpNativeBridge() {
         payload?: { sessionId?: string };
       };
       const id = typeof msg?.id === 'string' ? msg.id : '';
-      const hostName = typeof msg?.hostName === 'string' ? msg.hostName : 'com.paperpane.agy_acp';
-      if (!id || !HOST_NAME_RE.test(hostName)) {
+      const hostName = typeof msg?.hostName === 'string' ? msg.hostName : antigravity.host;
+      if (!id || hostName !== antigravity.host) {
         try {
           clientPort.postMessage({
             id,
@@ -134,7 +142,7 @@ export function installAcpNativeBridge() {
 
       if (msg.type === 'cancel') {
         const conn = connections.get(hostName);
-        if (conn) {
+        if (conn?.pending.get(id)?.clientPort === clientPort) {
           conn.pending.delete(id);
           try {
             conn.port.postMessage({ id, type: 'cancel', sessionId: msg.sessionId });
@@ -145,6 +153,8 @@ export function installAcpNativeBridge() {
         return;
       }
 
+      if (owned.has(id)) return;
+      owned.set(id, { hostName });
       void (async () => {
         try {
           if (
@@ -159,12 +169,19 @@ export function installAcpNativeBridge() {
             });
             return;
           }
+          if (disconnected || !owned.has(id)) return;
           const conn = getConnection(hostName);
+          if (conn.pending.has(id)) throw new Error('重复的请求标识');
           const sessionId = msg.payload?.sessionId;
           conn.pending.set(id, { clientPort, sessionId });
           owned.set(id, { hostName, sessionId });
           conn.port.postMessage({ id, type: msg.type, payload: msg.payload });
         } catch (err) {
+          const conn = connections.get(hostName);
+          if (conn?.pending.get(id)?.clientPort === clientPort) {
+            conn.pending.delete(id);
+            scheduleIdleClose(conn);
+          }
           owned.delete(id);
           try {
             clientPort.postMessage({
@@ -179,10 +196,11 @@ export function installAcpNativeBridge() {
     });
 
     clientPort.onDisconnect.addListener(() => {
+      disconnected = true;
       for (const [id, info] of owned) {
         const conn = connections.get(info.hostName);
         if (!conn) continue;
-        if (conn.pending.delete(id)) {
+        if (conn.pending.get(id)?.clientPort === clientPort && conn.pending.delete(id)) {
           try {
             conn.port.postMessage({ id, type: 'cancel', sessionId: info.sessionId });
           } catch {}

@@ -2,7 +2,9 @@ import { browser } from 'wxt/browser';
 import type { CatalogModel } from '../../model-catalog';
 import type { ModelRequest } from '../../model-request';
 import type { Usage } from '../../types';
-import { mapAcpModels, parseNativeAcpHost } from './http';
+import { mapAcpModels, rememberWindow } from '../capabilities';
+import { parseNativeAcpHost } from '../registry';
+import { turnDeadline } from './deadline';
 
 function openBridgePort() {
   if (!browser.runtime?.connect) {
@@ -67,7 +69,11 @@ export async function discoverNativeAcpModels(
       );
     });
 
-    port.postMessage({ id, hostName, type: 'models' });
+    try {
+      port.postMessage({ id, hostName, type: 'models' });
+    } catch (error) {
+      finish(() => reject(error));
+    }
   });
 }
 
@@ -88,11 +94,13 @@ export async function runNativeAcpTurn({
   stateless = false,
   timeoutSec,
   request,
-  signal,
+  signal: parent,
 }: NativeAcpTurnOptions): Promise<Usage> {
-  signal.throwIfAborted();
+  parent.throwIfAborted();
   const hostName = parseNativeAcpHost(baseUrl);
   const port = openBridgePort();
+  const deadline = turnDeadline(parent, timeoutSec);
+  const signal = deadline.signal;
   const id = crypto.randomUUID();
   const started = performance.now();
   let first: number | undefined;
@@ -107,6 +115,7 @@ export async function runNativeAcpTurn({
 
   const applyUsage = (u: any) => {
     if (!u || typeof u !== 'object') return;
+    rememberWindow(baseUrl, modelId, u.contextWindow);
     if (typeof u.input === 'number') usage.input = u.input;
     if (typeof u.output === 'number') usage.output = u.output;
     if (typeof u.cached === 'number') usage.cached = u.cached;
@@ -116,27 +125,16 @@ export async function runNativeAcpTurn({
 
   return new Promise<Usage>((resolve, reject) => {
     let settled = false;
-    let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
-      if (idleTimer) clearTimeout(idleTimer);
+      deadline.dispose();
       signal.removeEventListener('abort', onAbort);
       try {
         port.disconnect();
       } catch {}
       fn();
-    };
-
-    const resetIdle = () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        try {
-          port.postMessage({ id, hostName, type: 'cancel', sessionId: request.sessionId });
-        } catch {}
-        finish(() => reject(new Error('本机 Antigravity ACP 响应超时')));
-      }, Math.max(10, timeoutSec) * 1000);
     };
 
     const onAbort = () => {
@@ -157,7 +155,7 @@ export async function runNativeAcpTurn({
         message?: string;
       };
       if (msg?.id !== id) return;
-      resetIdle();
+      if (msg.type === 'delta' || msg.type === 'usage') deadline.progress();
 
       if (msg.type === 'delta' && typeof msg.text === 'string' && msg.text) {
         if (first === undefined) first = Math.round(performance.now() - started);
@@ -193,20 +191,23 @@ export async function runNativeAcpTurn({
       );
     });
 
-    request.onDispatch?.();
-    resetIdle();
-    port.postMessage({
-      id,
-      hostName,
-      type: 'turn',
-      payload: {
-        sessionId: request.sessionId,
-        modelId,
-        reasoning,
-        stateless,
-        system: request.system,
-        messages: request.messages,
-      },
-    });
+    try {
+      request.onDispatch?.();
+      port.postMessage({
+        id,
+        hostName,
+        type: 'turn',
+        payload: {
+          sessionId: request.sessionId,
+          modelId,
+          reasoning,
+          stateless,
+          system: request.system,
+          messages: request.messages,
+        },
+      });
+    } catch (error) {
+      finish(() => reject(error));
+    }
   });
 }

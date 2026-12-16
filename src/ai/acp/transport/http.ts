@@ -2,78 +2,9 @@ import type { CatalogModel } from '../../model-catalog';
 import type { ModelRequest } from '../../model-request';
 import type { Usage } from '../../types';
 
-export const DEFAULT_NATIVE_ACP_HOST = 'com.paperpane.agy_acp';
-export const DEFAULT_NATIVE_ACP_URL = `native://${DEFAULT_NATIVE_ACP_HOST}`;
-export const ACP_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-const NATIVE_HOST_RE = /^[a-z0-9_]+(\.[a-z0-9_]+)+$/;
-
-export function isNativeAcpUrl(raw: string): boolean {
-  return raw.trim().toLowerCase().startsWith('native://');
-}
-
-export function parseNativeAcpHost(raw: string): string {
-  const trimmed = raw.trim();
-  const match = /^native:\/\/([a-z0-9_.]+)\/?$/i.exec(trimmed);
-  const host = match?.[1]?.toLowerCase() ?? '';
-  if (!NATIVE_HOST_RE.test(host)) {
-    throw new Error('原生直连地址格式应为 native://com.paperpane.agy_acp。');
-  }
-  return host;
-}
-
-export function assertLocalAcpUrl(rawBaseUrl: string): string {
-  if (isNativeAcpUrl(rawBaseUrl)) {
-    return `native://${parseNativeAcpHost(rawBaseUrl)}`;
-  }
-  const url = new URL(rawBaseUrl.trim());
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('Antigravity (ACP) 桥接地址应为 native:// 或本机 HTTP 地址。');
-  }
-  if (!ACP_LOOPBACK_HOSTS.has(url.hostname)) {
-    throw new Error('Antigravity (ACP) 仅支持原生直连（native://）或本机回环地址（127.0.0.1 / localhost）。');
-  }
-  return url.href.replace(/\/$/, '').replace(/\/acp(?:\/(?:turn|models|cancel|health))?$/, '');
-}
-
-const cap = (v: unknown) =>
-  typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 10_000_000
-    ? v
-    : undefined;
-
-export function mapAcpModels(rawRows: unknown): CatalogModel[] {
-  if (!Array.isArray(rawRows)) {
-    throw new Error('本机 Antigravity ACP 返回的模型列表格式不正确。');
-  }
-  const models: CatalogModel[] = [];
-  for (const row of rawRows as any[]) {
-    if (!row || typeof row.id !== 'string' || !row.id.trim()) continue;
-    const effort = row.capabilities?.effort;
-    const levels =
-      effort && typeof effort === 'object'
-        ? Object.entries(effort)
-            .filter(([k, v]) => k !== 'supported' && (v as any)?.supported === true)
-            .map(([k]) => k)
-        : [];
-    models.push({
-      provider: '',
-      modelId: row.id.trim(),
-      label:
-        typeof row.display_name === 'string' && row.display_name.trim()
-          ? row.display_name.trim().slice(0, 200)
-          : row.id.trim(),
-      protocol: 'antigravity-acp',
-      vision:
-        typeof row.capabilities?.image_input?.supported === 'boolean'
-          ? row.capabilities.image_input.supported
-          : true,
-      reasoning: levels.length ? { kind: 'effort', values: levels } : { kind: 'auto' },
-      contextWindow: cap(row.context_window ?? row.max_input_tokens) ?? 1_048_576,
-      inputLimit: cap(row.max_input_tokens),
-      maxOutputTokens: cap(row.max_tokens),
-    });
-  }
-  return models;
-}
+import { assertLocalAcpUrl } from '../registry.ts';
+import { mapAcpModels, rememberWindow } from '../capabilities.ts';
+import { turnDeadline } from './deadline.ts';
 
 export async function discoverAcpModels(
   baseUrl: string,
@@ -153,6 +84,7 @@ export async function runAcpTurn({
 
   const applyUsage = (u: any) => {
     if (!u || typeof u !== 'object') return;
+    rememberWindow(baseUrl, modelId, u.contextWindow);
     if (typeof u.input === 'number') usage.input = u.input;
     if (typeof u.output === 'number') usage.output = u.output;
     if (typeof u.cached === 'number') usage.cached = u.cached;
@@ -163,24 +95,22 @@ export async function runAcpTurn({
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (key) headers.Authorization = `Bearer ${key}`;
 
+  const requestId = crypto.randomUUID();
+  const deadline = turnDeadline(signal, timeoutSec);
+  const requestSignal = deadline.signal;
   const onAbort = () => {
     void fetcher(`${base}/acp/cancel`, {
       method: 'POST',
       headers,
       credentials: 'omit',
       redirect: 'error',
-      body: JSON.stringify({ sessionId: request.sessionId }),
+      body: JSON.stringify({ requestId }),
     }).catch(() => {});
   };
-  signal.addEventListener('abort', onAbort, { once: true });
-
-  const requestSignal = AbortSignal.any([
-    signal,
-    AbortSignal.timeout(Math.max(10, timeoutSec) * 1000),
-  ]);
+  requestSignal.addEventListener('abort', onAbort, { once: true });
 
   try {
-    signal.throwIfAborted();
+    requestSignal.throwIfAborted();
     request.onDispatch?.();
 
     const response = await fetcher(`${base}/acp/turn`, {
@@ -189,6 +119,7 @@ export async function runAcpTurn({
       credentials: 'omit',
       redirect: 'error',
       body: JSON.stringify({
+        requestId,
         sessionId: request.sessionId,
         modelId,
         reasoning,
@@ -232,6 +163,7 @@ export async function runAcpTurn({
         .join('\n');
       if (!raw || raw === '[DONE]') return;
       const evt = JSON.parse(raw);
+      if (evt.type === 'delta' || evt.type === 'usage') deadline.progress();
       if (evt.type === 'delta' && typeof evt.text === 'string' && evt.text) {
         if (first === undefined) first = Math.round(performance.now() - started);
         received += evt.text;
@@ -276,6 +208,7 @@ export async function runAcpTurn({
       reader.releaseLock();
     }
 
+    requestSignal.throwIfAborted();
     notifyUsage();
     if (completed && !received.trim()) {
       throw new Error('Antigravity 未返回回答内容，请重试。');
@@ -285,6 +218,7 @@ export async function runAcpTurn({
     }
     return usage;
   } finally {
-    signal.removeEventListener('abort', onAbort);
+    requestSignal.removeEventListener('abort', onAbort);
+    deadline.dispose();
   }
 }

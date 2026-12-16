@@ -400,6 +400,7 @@
   border-color: transparent;
 }
 .pp-provider-filters {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -513,12 +514,6 @@
   padding-top: 14px;
   margin-top: 0;
   border-top: 1px solid var(--pp-hairline);
-}
-.pp-provider-footer-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
 }
 .pp-provider-custom {
   display: flex;

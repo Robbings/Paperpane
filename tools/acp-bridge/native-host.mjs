@@ -55,7 +55,6 @@ export function attachNativeHost({ input, output, engine, onEnd }) {
     if (msg.type === 'cancel') {
       const controller = id ? activeControllers.get(id) : undefined;
       if (controller) controller.abort();
-      if (typeof msg.sessionId === 'string') engine.cancel(msg.sessionId);
       return;
     }
 

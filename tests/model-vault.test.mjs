@@ -236,3 +236,20 @@ test('a DAV server ignoring preconditions without MOVE cannot receive the model 
   assert.equal(server.files.has(path), false);
   assert.equal((await a.vault.modelStatus()).phase, 'off');
 });
+
+test('WebDAV model sync preserves explicit ACP selection and rejects remote bridge addresses', async t => {
+  const {a,b}=await setup(t);
+  const record = model('local');
+  Object.assign(record.view.endpoints[0], { protocol:'antigravity-acp',baseUrl:'native://com.paperpane.agy_acp',hasKey:false });
+  record.keys.service='';
+  record.view.models[0].modelId='second';
+  await a.edit(record);
+  await a.run(create);
+  const {preview}=await b.run(unlock);
+  await b.run({type:'choose', decision:'remote', token:preview.token});
+  const remote=await b.local();
+  assert.equal(remote.view.endpoints[0].baseUrl,record.view.endpoints[0].baseUrl);
+  assert.equal(remote.view.models[0].modelId,'second');
+  record.view.endpoints[0].baseUrl='https://remote.invalid';
+  assert.throws(()=>localConfig(record),/配置无效/);
+});

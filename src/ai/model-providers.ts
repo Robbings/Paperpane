@@ -14,10 +14,19 @@ export interface ProviderBrand {
   website: string;
   description: string;
   keywords: string;
-  group: "popular" | "more" | "platform";
+  group: "popular" | "more" | "platform" | "agent";
   color: string;
 }
 export const providerBrands: ProviderBrand[] = [
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    website: "本机 Agent · ACP",
+    description: "使用已登录的 agy CLI",
+    keywords: "google 谷歌 反重力 agy acp 本机",
+    group: "agent",
+    color: "#4285f4",
+  },
   {
     id: "openai",
     name: "OpenAI",
@@ -298,7 +307,7 @@ export const presets: ProviderPreset[] = [
     id: "antigravity-acp",
     brand: "antigravity",
     provider: "",
-    name: "Antigravity (ACP · 本机)",
+    name: "Antigravity",
     protocol: "antigravity-acp",
     url: "native://com.paperpane.agy_acp",
   },

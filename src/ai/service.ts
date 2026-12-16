@@ -1,7 +1,7 @@
 import { supportsWebSearch } from './web-search';
 import { LibraryDatabase } from "@/data/library-database";
 import { cleanOverviewTags, overviewMetadata } from "./overview-metadata";
-import { contextLimit, reasoningValues, outputLimit } from './model-capabilities';
+import { requestBudget, reasoningValues, outputLimit } from './model-capabilities';
 import { Validator } from "jsonschema";
 import {
   failure,
@@ -46,6 +46,7 @@ import {
   tokenCount,
   sourceLabel,
 } from "./context";
+import { agentFor } from "./acp/registry";
 import { createModelClient, type ModelInput } from "./model-client";
 import { currentCardPrompt } from "./defaults";
 import { mergeRecords, adoptRecord } from "./merge";
@@ -53,7 +54,7 @@ import { appendClipboardImages } from './attachments';
 const outputBudget = (
   c: Awaited<ReturnType<ModelSettingsStore["resolveConnection"]>>,
   window: number,
-) => outputLimit(c.model,c.view.runtime.maxOutputTokens,window);
+) => outputLimit(c.model, requestBudget(c).requested, window);
 const at = () => new Date().toISOString(),
   id = () => crypto.randomUUID();
 const saved = { local: "saved" as const, sync: "unconfigured" as const };
@@ -163,7 +164,7 @@ export class ResearchService implements ConversationService {
     const m = this.view.models.find((item) => item.id === modelId);
     if (!m) return false;
     const ep = this.view.endpoints.find((item) => item.id === m.endpointId);
-    return (m.protocolOverride ?? ep?.protocol) === "antigravity-acp";
+    return !!agentFor(m.protocolOverride ?? ep?.protocol);
   }
   defaultModel(feature = "discuss") {
     return (
@@ -718,7 +719,7 @@ export class ResearchService implements ConversationService {
       messages = await this.compactHistory(
         c,
         messages,
-        windowOverride ?? contextLimit(c.model),
+        windowOverride ?? requestBudget(c).window,
         sessionId,
         signal,
         attempts,
@@ -751,8 +752,8 @@ export class ResearchService implements ConversationService {
           this.paper,
           messages.at(-1)?.text ?? "",
           history,
-          windowOverride ?? contextLimit(c.model),
-          outputBudget(c, windowOverride ?? contextLimit(c.model)),
+          windowOverride ?? requestBudget(c).window,
+          outputBudget(c, windowOverride ?? requestBudget(c).window),
         );
       ctx.manifest.historyMessages = messages.length;
       const a: ResearchAttempt = {
@@ -830,7 +831,7 @@ export class ResearchService implements ConversationService {
           )
         ) {
           windowOverride = Math.floor(
-            (windowOverride ?? contextLimit(c.model)) / 2,
+            (windowOverride ?? requestBudget(c).window) / 2,
           );
           continue;
         }
@@ -1021,7 +1022,7 @@ export class ResearchService implements ConversationService {
       Math.min(16000, Math.floor(window * 0.2)) -
       2048;
     if (
-      c.endpoint.protocol === "antigravity-acp" ||
+      requestBudget(c).agentManaged ||
       messages.length < 8 ||
       tokenCount(messages.map((m) => m.text).join("\n")) <= limit
     )

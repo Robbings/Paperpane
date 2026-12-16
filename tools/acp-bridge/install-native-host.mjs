@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { findAgyBinary } from './engine.mjs';
+import { findAgyBinary } from './agents/antigravity.mjs';
 
 export const NATIVE_HOST_NAME = 'com.paperpane.agy_acp';
 
@@ -299,7 +299,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`  已授权 Origins  : ${result.allowedOrigins.length} 个`);
     console.log('────────────────────────────────────────────────────────');
     console.log('  现在无需再开终端、无需后台常驻、无需填 Token。');
-    console.log('  在 Paperpane 设置中把 Antigravity 地址设为 native://com.paperpane.agy_acp 即可！');
+    console.log('  在 Paperpane 设置中选择 Antigravity → 浏览器原生直连，再检测连接。');
     console.log('');
   }
 }

@@ -26,6 +26,7 @@ export function ProviderList({
     <div className="pp-provider-list">
       {filtered.map((e) => {
         const brand = providerBrand(e.presetId);
+        const native = e.baseUrl.startsWith("native://");
         const items = models.filter((m) => m.endpointId === e.id);
         const isDefault = items.some((m) => m.id === defaultModelId);
         const hasKey =
@@ -47,10 +48,10 @@ export function ProviderList({
                   )}
                 </span>
                 <small className="pp-provider-address">
-                  {e.baseUrl || "尚未填写 API 地址"}
+                  {native ? "浏览器原生直连" : e.baseUrl || "尚未填写 API 地址"}
                 </small>
               </span>
-              <Tooltip
+              {!native && <Tooltip
                 label={
                   hasKey ? "已填写密钥；连通性需通过测试确认" : "未填写密钥"
                 }
@@ -62,7 +63,7 @@ export function ProviderList({
                 >
                   <Icon name={hasKey ? "lock" : "sliders"} size={13} />
                 </span>
-              </Tooltip>
+              </Tooltip>}
               <span className="pp-provider-card__arrow">
                 <Icon name="chevronRight" size={18} />
               </span>

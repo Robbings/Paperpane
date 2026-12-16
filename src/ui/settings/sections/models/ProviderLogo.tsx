@@ -12,7 +12,9 @@ export function ProviderLogo({
   size?: "sm" | "md" | "lg";
 }) {
   const info = providerBrands.find((p) => p.id === brand);
-  const svg = marks[brand as keyof typeof marks];
+  const svg = brand === "antigravity"
+    ? '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M1 19 9 5q3-5 6 0l8 14-6-3-5-9-5 9zM9 18l3-6 3 6z"/></svg>'
+    : marks[brand as keyof typeof marks];
   return (
     <span
       className="pp-provider-logo"
