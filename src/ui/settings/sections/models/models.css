@@ -514,6 +514,12 @@
   margin-top: 0;
   border-top: 1px solid var(--pp-hairline);
 }
+.pp-provider-footer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
 .pp-provider-custom {
   display: flex;
   align-items: center;

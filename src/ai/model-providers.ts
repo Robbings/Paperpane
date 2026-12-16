@@ -5,6 +5,7 @@ export const protocols: { value: Protocol; label: string }[] = [
   { value: "openai-chat", label: "OpenAI Chat Completions" },
   { value: "anthropic", label: "Anthropic Messages" },
   { value: "gemini", label: "Gemini 原生" },
+  { value: "antigravity-acp", label: "Antigravity (ACP · 本机)" },
 ];
 
 export interface ProviderBrand {
@@ -292,6 +293,14 @@ export const presets: ProviderPreset[] = [
     name: "Groq",
     protocol: "openai-chat",
     url: "https://api.groq.com/openai/v1",
+  },
+  {
+    id: "antigravity-acp",
+    brand: "antigravity",
+    provider: "",
+    name: "Antigravity (ACP · 本机)",
+    protocol: "antigravity-acp",
+    url: "native://com.paperpane.agy_acp",
   },
   {
     id: "custom",

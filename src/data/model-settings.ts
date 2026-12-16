@@ -1,6 +1,6 @@
 import { credentials } from '@/translation/machine';
 import { resolveEngine } from '@/translation/resolve';
-import { cleanPasted, endpointUrl, isModelProtocol, resolveConfiguredModel } from '@/ai/model-configuration';
+import { cleanPasted, endpointUrl, isAcpProtocol, isNativeAcpUrl, isValidAcpUrl, isModelProtocol, resolveConfiguredModel } from '@/ai/model-configuration';
 export { endpointUrl } from '@/ai/model-configuration';
 import { modelProblems } from '@/ai/model-capabilities';
 import type { EndpointDraft } from '@/ui/settings/types';
@@ -19,7 +19,7 @@ export class ModelSettingsStore extends PaperDatabase {
   async view(){return structuredClone((await this.record()).view);}
   async save(draft:SettingsDraft,expected:string):Promise<SaveSettingsResult>{
     const problems=runtimeProblems(draft.runtime);
-    for(const [i,e] of draft.endpoints.entries()){try{endpointUrl(e.baseUrl);}catch(error){problems.push({path:`endpoints.${i}.baseUrl`,message:(error as Error).message});}if(!isModelProtocol(e.protocol))problems.push({path:`endpoints.${i}.protocol`,message:'请选择支持的接口协议。'});}
+    for(const [i,e] of draft.endpoints.entries()){try{const normalized=endpointUrl(e.baseUrl);if(isAcpProtocol(e.protocol)&&!isValidAcpUrl(normalized))problems.push({path:`endpoints.${i}.baseUrl`,message:'Antigravity (ACP) 仅支持原生直连（native://）或本机回环地址（127.0.0.1 / localhost）。'});else if(!isAcpProtocol(e.protocol)&&isNativeAcpUrl(normalized))problems.push({path:`endpoints.${i}.baseUrl`,message:'只有 Antigravity (ACP) 接口可使用 native:// 地址。'});}catch(error){problems.push({path:`endpoints.${i}.baseUrl`,message:(error as Error).message});}if(!isModelProtocol(e.protocol))problems.push({path:`endpoints.${i}.protocol`,message:'请选择支持的接口协议。'});}
     if(new Set(draft.endpoints.map(e=>e.id)).size!==draft.endpoints.length||new Set(draft.models.map(m=>m.id)).size!==draft.models.length)problems.push({path:'models',message:'模型或接口标识重复。'});
     for(const m of draft.models)if(!m.modelId.trim()||!draft.endpoints.some(e=>e.id===m.endpointId))problems.push({path:'models',message:'请填写模型 ID 并选择对应接口。'});
     for(const m of draft.models){for(const message of modelProblems(m))problems.push({path:'models',message});if(m.protocolOverride&&!isModelProtocol(m.protocolOverride))problems.push({path:'models',message:'模型协议无效。'});}

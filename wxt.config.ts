@@ -12,6 +12,7 @@ export default defineConfig({
   manifest:{
     name:'Paperpane（纸间）',description:'Paperpane 论文阅读工具',
     permissions:['offscreen','unlimitedStorage','alarms','clipboardWrite','storage','webRequest','scripting','tabs'],
+    optional_permissions:['nativeMessaging'],
     content_security_policy:{extension_pages:"script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"},
     host_permissions:['https://*/*','http://*/*','file:///*'],
   },

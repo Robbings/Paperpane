@@ -1,5 +1,6 @@
 import type { CatalogModel } from "./model-catalog";
 import type { Protocol } from "../ui/settings/types";
+import { discoverAcpModels } from "./acp-client.ts";
 
 export async function readJson(
   response: Response,
@@ -63,6 +64,8 @@ export async function discoverModels(
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<CatalogModel[]> {
+  if (protocol === "antigravity-acp")
+    return discoverAcpModels(baseUrl, key, signal, fetcher);
   const base = baseUrl.replace(/\/$/, "");
   const found = new Map<string, CatalogModel>();
   let cursor = "";

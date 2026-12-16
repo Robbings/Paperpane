@@ -9,7 +9,36 @@ const adapters = {
   'openai-responses': { generation: true, translation: true },
   anthropic: { generation: true, translation: false },
   gemini: { generation: true, translation: false },
+  'antigravity-acp': { generation: true, translation: true },
 } satisfies Record<Protocol, Record<ModelOperation, boolean>>;
+
+export function isAcpProtocol(value: string): value is 'antigravity-acp' {
+  return value === 'antigravity-acp';
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const NATIVE_HOST_RE = /^[a-z0-9_]+(\.[a-z0-9_]+)+$/;
+
+export function isNativeAcpUrl(raw: string): boolean {
+  return cleanPasted(raw).toLowerCase().startsWith('native://');
+}
+
+export function isLoopbackUrl(raw: string): boolean {
+  try {
+    return LOOPBACK_HOSTS.has(new URL(cleanPasted(raw)).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isValidAcpUrl(raw: string): boolean {
+  const cleaned = cleanPasted(raw);
+  if (isNativeAcpUrl(cleaned)) {
+    const match = /^native:\/\/([a-z0-9_.]+)\/?$/i.exec(cleaned);
+    return !!match?.[1] && NATIVE_HOST_RE.test(match[1].toLowerCase());
+  }
+  return isLoopbackUrl(cleaned);
+}
 
 export function isModelProtocol(value: string): value is Protocol {
   return Object.hasOwn(adapters, value);
@@ -29,12 +58,20 @@ export function cleanPasted(raw: string): string {
 }
 
 export function endpointUrl(raw: string, { allowLegacyHttp = false } = {}): string {
-  const url = new URL(cleanPasted(raw));
+  const cleaned = cleanPasted(raw);
+  if (isNativeAcpUrl(cleaned)) {
+    const match = /^native:\/\/([a-z0-9_.]+)\/?$/i.exec(cleaned);
+    const host = match?.[1]?.toLowerCase() ?? '';
+    if (!NATIVE_HOST_RE.test(host))
+      throw new Error('原生直连地址格式应为 native://com.paperpane.agy_acp。');
+    return `native://${host}`;
+  }
+  const url = new URL(cleaned);
   if (url.username || url.password || url.search || url.hash || !['http:', 'https:'].includes(url.protocol))
     throw new Error('接口地址应为不含凭据、查询参数的 HTTP(S) 地址。');
   if (url.protocol === 'http:' && !allowLegacyHttp && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
     throw new Error('远程模型接口必须使用 HTTPS。本机模型可使用 HTTP。');
-  return url.href.replace(/\/$/, '').replace(/\/(?:chat\/completions|responses|messages)$/, '').replace(/\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/, '');
+  return url.href.replace(/\/$/, '').replace(/\/(?:chat\/completions|responses|messages|acp(?:\/(?:turn|models|cancel|health))?)$/, '').replace(/\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/, '');
 }
 
 /** Shared routing for configuration status and actual requests. No I/O or secrets. */
@@ -48,7 +85,13 @@ export function resolveConfiguredModel(view: SettingsView, modelId?: string, fea
   const storedEndpoint = view.endpoints.find(item => item.id === model.endpointId);
   const endpoint = storedEndpoint && {...storedEndpoint, protocol: model.protocolOverride ?? storedEndpoint.protocol};
   if (!endpoint) throw new Error('模型关联的接口不存在');
-  endpointUrl(endpoint.baseUrl);
+  const normalizedUrl = endpointUrl(endpoint.baseUrl);
+  if (isAcpProtocol(endpoint.protocol)) {
+    if (!isValidAcpUrl(normalizedUrl))
+      throw new Error('Antigravity (ACP) 仅支持原生直连（native://）或本机回环地址（127.0.0.1 / localhost）。');
+  } else if (isNativeAcpUrl(normalizedUrl)) {
+    throw new Error('只有 Antigravity (ACP) 接口可使用 native:// 地址。');
+  }
   if (!supportsModelOperation(endpoint.protocol, feature === 'translate' ? 'translation' : 'generation'))
     throw new Error(feature === 'translate' ? '所选模型暂不支持翻译。' : '模型接口暂不可用。');
   return { model, endpoint };

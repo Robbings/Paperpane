@@ -149,7 +149,7 @@ export class ResearchService implements ConversationService {
         displayName: m.label || m.modelId,
         providerId: e.id,
         providerName: e.name,
-        endpointOrigin: new URL(e.baseUrl).origin,
+        endpointOrigin: e.baseUrl.startsWith("native://") ? e.baseUrl : new URL(e.baseUrl).origin,
         capabilities: {
           vision: m.vision,
           webSearch: supportsWebSearch(m.protocolOverride ?? e.protocol, m.modelId),
@@ -157,6 +157,13 @@ export class ResearchService implements ConversationService {
         },
       };
     });
+  }
+  private isAcpModel(modelId?: string) {
+    if (!modelId || !this.view) return false;
+    const m = this.view.models.find((item) => item.id === modelId);
+    if (!m) return false;
+    const ep = this.view.endpoints.find((item) => item.id === m.endpointId);
+    return (m.protocolOverride ?? ep?.protocol) === "antigravity-acp";
   }
   defaultModel(feature = "discuss") {
     return (
@@ -937,7 +944,7 @@ export class ResearchService implements ConversationService {
       } finally {
         if (this.controllers.get(sid) === controller) this.controllers.delete(sid);
       }
-      if (!this.disposed && !this.leaving && !controller.signal.aborted && m.generation?.state === "completed")
+      if (!this.disposed && !this.leaving && !controller.signal.aborted && m.generation?.state === "completed" && !this.isAcpModel(modelId))
         void this.suggest(sid);
     }
   }
@@ -1014,6 +1021,7 @@ export class ResearchService implements ConversationService {
       Math.min(16000, Math.floor(window * 0.2)) -
       2048;
     if (
+      c.endpoint.protocol === "antigravity-acp" ||
       messages.length < 8 ||
       tokenCount(messages.map((m) => m.text).join("\n")) <= limit
     )

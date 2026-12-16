@@ -34,6 +34,7 @@ export function ProviderPicker({
         .includes(query.trim().toLowerCase()),
   );
   const custom = presets.find((p) => p.id === "custom")!;
+  const antigravity = presets.find((p) => p.id === "antigravity-acp");
   return (
     <div className="pp-provider-picker">
       <Dialog
@@ -48,17 +49,32 @@ export function ProviderPicker({
         size="lg"
         footer={
           !selected && (
-            <button
-              className="pp-provider-custom"
-              onClick={() => onSelect(custom)}
-            >
-              <ProviderLogo size="sm" />
-              <span>
-                <strong>自定义兼容服务</strong>
-                <small>使用自己的 API 地址或本地模型</small>
-              </span>
-              <Icon name="plus" size={18} />
-            </button>
+            <div className="pp-provider-footer-actions">
+              {antigravity && (
+                <button
+                  className="pp-provider-custom"
+                  onClick={() => onSelect(antigravity)}
+                >
+                  <ProviderLogo size="sm" />
+                  <span>
+                    <strong>Antigravity (ACP · 本机)</strong>
+                    <small>浏览器原生直连官方 agy acp（免开终端、免常驻、免填 Token）</small>
+                  </span>
+                  <Icon name="plus" size={18} />
+                </button>
+              )}
+              <button
+                className="pp-provider-custom"
+                onClick={() => onSelect(custom)}
+              >
+                <ProviderLogo size="sm" />
+                <span>
+                  <strong>自定义兼容服务</strong>
+                  <small>使用自己的 API 地址或本地模型</small>
+                </span>
+                <Icon name="plus" size={18} />
+              </button>
+            </div>
           )
         }
       >

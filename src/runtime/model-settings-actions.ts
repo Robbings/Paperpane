@@ -5,6 +5,8 @@ import { machineTranslationSettings } from '@/translation/machine-providers';
 import { ModelSettingsStore } from "@/data/model-settings";
 import { requestImportOrigin } from "@/document/permissions";
 import { discoverModels, readJson } from "@/ai/model-discovery";
+import { isNativeAcpUrl } from "@/ai/acp-client";
+import { discoverNativeAcpModels } from "@/ai/acp-native-client";
 import {
   bundledCatalog,
   matchCatalog,
@@ -64,12 +66,19 @@ export async function fetchEndpointModels(
   try {
     const connection = await db.resolveDraftEndpoint(endpoint);
     signal.throwIfAborted();
-    const rows = await discoverModels(
-      connection.endpoint.baseUrl,
-      endpoint.protocol,
-      connection.key,
-      AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-    );
+    const rows =
+      endpoint.protocol === "antigravity-acp" &&
+      isNativeAcpUrl(connection.endpoint.baseUrl)
+        ? await discoverNativeAcpModels(
+            connection.endpoint.baseUrl,
+            AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+          )
+        : await discoverModels(
+            connection.endpoint.baseUrl,
+            endpoint.protocol,
+            connection.key,
+            AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+          );
     const preset = presets.find((p) => p.id === endpoint.presetId);
     // Only official preset destinations inherit catalog facts automatically.
     const trusted = preset && preset.url === connection.endpoint.baseUrl;
@@ -189,7 +198,7 @@ export async function testConfiguredModel(
       signal,
     );
     if (!text.trim()) throw new Error("接口没有返回文字。");
-    if (mode === "structured" && JSON.parse(text).ok !== true)
+    if (mode === "structured" && JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")).ok !== true)
       throw new Error("返回数据未通过结构化校验。");
     if (mode === "image" && !/red|红/i.test(text))
       throw new Error("模型未正确识别测试图的红色。");

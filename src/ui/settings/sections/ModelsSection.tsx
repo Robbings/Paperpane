@@ -149,6 +149,26 @@ export function ModelsSection({
   }
   function addEndpoint(p: (typeof presets)[number]) {
     const id = crypto.randomUUID();
+    const initialModels: ModelConfigView[] =
+      p.protocol === "antigravity-acp"
+        ? [
+            {
+              id: crypto.randomUUID(),
+              endpointId: id,
+              modelId: "gemini-4-neon",
+              label: "Antigravity · Gemini 4 Neon",
+              vision: true,
+              visionKnown: true,
+              reasoning: { kind: "effort", values: ["low", "medium", "high", "xhigh"] },
+              defaultReasoning: "high",
+              contextWindow: 1_048_576,
+              maxOutputTokens: 65_536,
+              showInDiscussion: true,
+              metadataSource: "endpoint",
+              overrides: [],
+            },
+          ]
+        : [];
     // A new provider is this page's draft until it is saved.
     page.edit({
       ...view,
@@ -164,6 +184,8 @@ export function ModelsSection({
           key: { kind: "keep" },
         },
       ],
+      models: [...view.models, ...initialModels],
+      defaultModelId: view.defaultModelId ?? (view.models.length === 0 ? initialModels[0]?.id ?? null : null),
     });
     setAdding(false);
     setActive(id);
@@ -216,7 +238,7 @@ export function ModelsSection({
   }
   function openPicker() {
     setCapability("all");
-    setSource("catalog");
+    setSource(endpoint?.protocol === "antigravity-acp" ? "endpoint" : "catalog");
     setBrand(
       presets.find((p) => p.id === endpoint?.presetId)?.provider || "openai",
     );
@@ -405,7 +427,7 @@ export function ModelsSection({
               </SettingRow>
               <SettingRow
                 label="API 格式"
-                hint="选择服务商支持的接口格式。Anthropic、Gemini 原生格式支持讨论、解释和概览；翻译仍需 OpenAI 兼容格式。"
+                hint="选择服务商支持的接口格式。Anthropic、Gemini 原生格式支持讨论、解释和概览；OpenAI 兼容格式与本机 Antigravity (ACP) 均支持完整功能与翻译。"
               >
                 <FieldSelect
                   label="API 格式"
@@ -417,19 +439,48 @@ export function ModelsSection({
               </SettingRow>
               <SettingRow
                 label="API 地址"
-                hint={`填写基础地址，请求会追加 ${endpoint.protocol === "anthropic" ? "/messages" : endpoint.protocol === "gemini" ? "/models/模型ID:streamGenerateContent" : endpoint.protocol === "openai-responses" ? "/responses" : "/chat/completions"}。修改地址后需重新填写密钥。`}
+                hint={
+                  endpoint.protocol === "antigravity-acp"
+                    ? endpoint.baseUrl.trim().toLowerCase().startsWith("native://")
+                      ? "浏览器原生直连（Native Messaging），无需手动开终端、无需后台常驻。首次使用运行一次 pnpm bridge:install-native 即可。"
+                      : "当前为本机 HTTP 端口桥接模式；可点下方按钮切换为浏览器原生直连（native://com.paperpane.agy_acp），免开终端免填 Token。"
+                    : `填写基础地址，请求会追加 ${endpoint.protocol === "anthropic" ? "/messages" : endpoint.protocol === "gemini" ? "/models/模型ID:streamGenerateContent" : endpoint.protocol === "openai-responses" ? "/responses" : "/chat/completions"}。修改地址后需重新填写密钥。`
+                }
               >
-                <TextField
-                  label="API 基础地址"
-                  hideLabel
-                  value={endpoint.baseUrl}
-                  onChange={(baseUrl) => patch({ baseUrl })}
-                  placeholder="https://api.example.com/v1"
-                />
+                <div className="pp-model-detail-key">
+                  <TextField
+                    label="API 基础地址"
+                    hideLabel
+                    value={endpoint.baseUrl}
+                    onChange={(baseUrl) => patch({ baseUrl })}
+                    placeholder={endpoint.protocol === "antigravity-acp" ? "native://com.paperpane.agy_acp" : "https://api.example.com/v1"}
+                  />
+                  {endpoint.protocol === "antigravity-acp" &&
+                    !endpoint.baseUrl.trim().toLowerCase().startsWith("native://") && (
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        onClick={() =>
+                          patch({
+                            baseUrl: "native://com.paperpane.agy_acp",
+                            key: { kind: "clear" },
+                          })
+                        }
+                      >
+                        切换为原生直连
+                      </Button>
+                    )}
+                </div>
               </SettingRow>
               <SettingRow
                 label="API 密钥"
-                hint="留空保留原密钥。模型同步会按所选方式上传密钥。"
+                hint={
+                  endpoint.protocol === "antigravity-acp"
+                    ? endpoint.baseUrl.trim().toLowerCase().startsWith("native://")
+                      ? "原生直连模式无需填写密钥（留空即可）。"
+                      : "HTTP 端口模式需填写启动 pnpm bridge:acp 时终端显示的本地 Token。"
+                    : "留空保留原密钥。模型同步会按所选方式上传密钥。"
+                }
               >
                 <div className="pp-model-detail-key">
                   <TextField
@@ -441,11 +492,16 @@ export function ModelsSection({
                       endpoint.key.kind === "replace" ? endpoint.key.value : ""
                     }
                     placeholder={
-                      endpoint.key.kind === "clear"
-                        ? "保存后清除密钥"
-                        : endpoint.hadKey && endpoint.key.kind === "keep"
-                          ? "已设置，留空保持原密钥"
-                          : "填写 API Key"
+                      endpoint.protocol === "antigravity-acp" &&
+                      endpoint.baseUrl.trim().toLowerCase().startsWith("native://")
+                        ? "原生直连模式无需填写"
+                        : endpoint.key.kind === "clear"
+                          ? "保存后清除密钥"
+                          : endpoint.hadKey && endpoint.key.kind === "keep"
+                            ? "已设置，留空保持原密钥"
+                            : endpoint.protocol === "antigravity-acp"
+                              ? "填写本地桥接 Token"
+                              : "填写 API Key"
                     }
                     onChange={(value) =>
                       patch({
