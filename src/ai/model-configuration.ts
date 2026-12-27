@@ -44,7 +44,7 @@ export function cleanPasted(raw: string): string {
   return raw.replace(INVISIBLE, '').trim();
 }
 
-export function endpointUrl(raw: string, { allowLegacyHttp = false } = {}): string {
+export function endpointUrl(raw: string): string {
   const cleaned = cleanPasted(raw);
   if (isNativeAcpUrl(cleaned)) {
     return 'native://' + parseNativeAcpHost(cleaned);
@@ -52,8 +52,6 @@ export function endpointUrl(raw: string, { allowLegacyHttp = false } = {}): stri
   const url = new URL(cleaned);
   if (url.username || url.password || url.search || url.hash || !['http:', 'https:'].includes(url.protocol))
     throw new Error('接口地址应为不含凭据、查询参数的 HTTP(S) 地址。');
-  if (url.protocol === 'http:' && !allowLegacyHttp && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-    throw new Error('远程模型接口必须使用 HTTPS。本机模型可使用 HTTP。');
   return url.href.replace(/\/$/, '').replace(/\/(?:chat\/completions|responses|messages)$/, '').replace(/\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/, '');
 }
 
