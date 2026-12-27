@@ -452,6 +452,7 @@ export function ModelsSection({
               {!native && <>
               <SettingRow
                 label="API 地址"
+                description={!agent && /^http:/i.test(endpoint.baseUrl.trim()) && "HTTP 会明文传输密钥和请求内容，建议使用 HTTPS。"}
                 hint={agent ? "仅支持本机回环地址。运行 pnpm bridge:acp 后填写本地地址。" : `填写基础地址，请求会追加 ${endpoint.protocol === "anthropic" ? "/messages" : endpoint.protocol === "gemini" ? "/models/模型ID:streamGenerateContent" : endpoint.protocol === "openai-responses" ? "/responses" : "/chat/completions"}。修改地址后需重新填写密钥。`}
               >
                 <TextField

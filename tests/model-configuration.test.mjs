@@ -51,15 +51,28 @@ test('default, feature, explicit choice and fallback use the same resolver', () 
   assert.throws(() => resolveConfiguredModel(view, 'model', 'translate'), /关闭/);
 });
 
+test('remote HTTP relays work for generation and translation while ACP stays local', () => {
+  const view = settings('openai-chat');
+  const base = 'http://relay.example:8080/v1';
+  view.endpoints[0].baseUrl = base;
+  assert.equal(endpointUrl(base + '/chat/completions'), base);
+  assert.equal(modelConfigurationStatus(view).state, 'configured');
+  assert.equal(resolveConfiguredModel(view, undefined, 'translate').endpoint.baseUrl, base);
+  view.endpoints[0].protocol = 'antigravity-acp';
+  assert.throws(() => resolveConfiguredModel(view), /本机回环/);
+});
+
 test('invalid endpoint, missing model and unknown protocols fail before dispatch', () => {
   for (const protocol of ['future-unsupported', '__proto__', 'constructor']) {
     assert.equal(supportsModelOperation(protocol, 'generation'), false);
     assert.equal(modelConfigurationStatus(settings(protocol)).state, 'unavailable');
   }
   const view = settings('openai-chat');
-  view.endpoints[0].baseUrl = 'http://remote.example';
-  assert.equal(modelConfigurationStatus(view).state, 'unavailable');
-  assert.throws(() => resolveConfiguredModel(view), /HTTPS/);
+  for (const url of ['ftp://remote.example', 'http://user:pass@remote.example', 'http://remote.example/?key=x', 'http://remote.example/#fragment']) {
+    view.endpoints[0].baseUrl = url;
+    assert.equal(modelConfigurationStatus(view).state, 'unavailable');
+    assert.throws(() => resolveConfiguredModel(view), /HTTP/);
+  }
   view.endpoints[0].baseUrl = 'http://localhost:8080/v1';
   assert.equal(modelConfigurationStatus(view).state, 'configured');
   view.defaultModelId = 'removed';
