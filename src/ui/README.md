@@ -213,7 +213,8 @@ toast.show({ message: '翻译失败：请求超时', tone: 'error', action: { la
 - 悬浮：一张浮在论文上的卡片，按住标题栏拖动，四边和四角都能调大小；工具栏和论文恢复原位。
 
 - `TranslationPane`：按页流式排列译文（每页一行淡页码），标题、正文、公式标签（公式不翻译，点按回原文）、图注；「译文 / 对照」切换，对照时每句上方是灰色原句；「跟随阅读」开关；未翻译的页显示「翻译这一页」，翻译中逐字出现。
-- 联动：`activeId` + `onHover` 让同一句在两边同时标出（论文里用 CSS highlight `pp-trans`，颜色 `--pp-trans-link`）；`onLocate` 跳回原文；`reveal` 让译文栏滚到某句（点论文、跟随阅读）。
+- 联动：`activeId` + `onHover` 让同一句在两边同时标出（论文里用 CSS highlight `pp-trans`，颜色 `--pp-trans-link`）；`onLocate` 跳回原文；`reveal` 让译文栏滚到某句（点论文、跟随阅读）。正式阅读器在自动高亮模式下不按论文上的指针点亮句子，在论文上按下时熄灭已点亮的句子，以免底色盖住正在划的文字；译文栏里悬停、点按照旧点亮。
+- 句子菜单：右键一句，或用手指、笔按住一句约 0.45 秒，弹出「高亮此句」「添加到问答」「仅翻译此句」（已有译文时为「重新翻译此句」，失败或中断时为「重试此句」；公式没有这一项，翻译任务进行中不可用），分别调用 `onHighlightSentence(id)`、`onAskSentence(id)`、`onTranslateSentence(id)`，只显示传了回调的项；按住打开菜单后，松手的点按不再跳回原文。
 - 示例接线：`reader/sample/useSampleTranslation.tsx`，示例译文在 `sample/sampleTranslation.ts`。视图模型 `translation/types.ts` 只是演示用，正式契约待确认。
 - **翻译引擎**（组件目录「翻译引擎」一节有示例）：选项和取值统一由 `ui/settings/engine-options.ts` 生成（`'llm:'` 默认模型、`'llm:<模型 id>'`、`'mt:<服务 id>'`，选区另有 `'same'`），名称、语言支持都从这里取。
   - 译文栏 `engine` + `onEngine`：任务状态弹层顶部的「翻译引擎」下拉；只影响这个阅读器之后的翻译，不改设置，已翻译的页保持原样。运行中禁用。
