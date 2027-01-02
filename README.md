@@ -143,7 +143,7 @@
 
 ## 支持的服务
 
-**模型**：OpenAI、Claude、Gemini、Grok、通义千问、DeepSeek、Kimi、智谱 GLM、MiniMax、豆包、阶跃星辰、Mistral、OpenRouter、硅基流动、Groq，以及任何 OpenAI 兼容的服务。
+**模型**：OpenAI、Claude、Gemini、Grok、通义千问、DeepSeek、Kimi、智谱 GLM、MiniMax、豆包、阶跃星辰、Mistral、OpenRouter、硅基流动、Groq、AI API (aiapi.network)，以及任何 OpenAI 兼容的服务。
 
 **翻译服务**：谷歌翻译（免费）、Google Cloud 翻译、微软翻译、DeepL、百度翻译、腾讯翻译、阿里翻译、有道翻译、火山翻译。
 
