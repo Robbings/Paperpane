@@ -268,7 +268,7 @@ test("input/output planning reserves the configured reasoning budget and caps gl
 });
 
 test("provider templates have unique identities, usable catalogs and separate Qwen regions", () => {
-  assert.equal(providerBrands.length, 16);
+  assert.equal(providerBrands.length, 17);
   assert.equal(providerBrands.find(b => b.id === "antigravity").group, "agent");
   assert.equal(new Set(presets.map((p) => p.id)).size, presets.length);
   for (const p of presets.filter((p) => p.provider)) {
@@ -284,6 +284,11 @@ test("provider templates have unique identities, usable catalogs and separate Qw
       p.id,
     );
   }
+  const aiapi = presets.find((p) => p.id === "aiapi-network");
+  assert.equal(aiapi.url, "https://api.aiapi.network/v1");
+  assert.equal(aiapi.provider, "");
+  assert.ok(providerBrands.some((b) => b.id === aiapi.brand));
+  assert.equal(chatRequestOptions(aiapi.id, 1024).max_tokens, 1024);
   assert.notEqual(
     presets.find((p) => p.id === "alibaba-cn").provider,
     presets.find((p) => p.id === "alibaba-intl").provider,

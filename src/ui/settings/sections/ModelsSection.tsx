@@ -228,10 +228,10 @@ export function ModelsSection({
   }
   function openPicker() {
     setCapability("all");
-    setSource(agent ? "endpoint" : "catalog");
-    setBrand(
-      presets.find((p) => p.id === endpoint?.presetId)?.provider || "openai",
-    );
+    const preset = presets.find((p) => p.id === endpoint?.presetId);
+    // A preset without catalog entries starts from the models its endpoint lists.
+    setSource(agent || (preset?.url && !preset.provider) ? "endpoint" : "catalog");
+    setBrand(preset?.provider || "openai");
     setQuery("");
     setChosen([]);
     setManual(emptyManual);

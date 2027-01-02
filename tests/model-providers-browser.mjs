@@ -76,17 +76,17 @@ async function save() {
 try {
   await page.goto(base + "/options.html#models");
   await add();
-  assert.equal(await page.locator(".pp-provider-preset").count(), 16);
+  assert.equal(await page.locator(".pp-provider-preset").count(), 17);
   assert.equal(
     await page.locator(".pp-provider-preset .pp-provider-logo__mark").count(),
-    16,
+    17,
   );
   await page.screenshot({
     path: resolve(out, "picker.png"),
     animations: "disabled",
   });
   await page.getByRole("button", { name: "聚合服务", exact: true }).click();
-  assert.equal(await page.locator(".pp-provider-preset").count(), 3);
+  assert.equal(await page.locator(".pp-provider-preset").count(), 4);
   await page.getByRole("button", { name: "全部", exact: true }).click();
   await page.getByLabel("查找模型厂商", { exact: true }).fill("月之暗面");
   assert.equal(await page.locator(".pp-provider-preset").count(), 1);
@@ -108,7 +108,7 @@ try {
   await page.getByRole("button", { name: "返回全部厂商" }).click();
   await page.keyboard.press("Escape");
   console.log(
-    "PASS: 16 branded providers, categories, Chinese search, no-result custom fallback and Qwen regions",
+    "PASS: 17 branded providers, categories, Chinese search, no-result custom fallback and Qwen regions",
   );
   for (const preset of presets.filter((p) => p.provider)) {
     const brand = providerBrands.find((b) => b.id === preset.brand);

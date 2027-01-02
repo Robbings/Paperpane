@@ -162,6 +162,15 @@ export const providerBrands: ProviderBrand[] = [
     group: "platform",
     color: "#ed5837",
   },
+  {
+    id: "aiapi-network",
+    name: "AI API (aiapi.network)",
+    website: "aiapi.network",
+    description: "一个接口，连接多家模型",
+    keywords: "聚合 aiapi",
+    group: "platform",
+    color: "#2050ff",
+  },
 ];
 export interface ProviderPreset {
   id: string;
@@ -302,6 +311,14 @@ export const presets: ProviderPreset[] = [
     name: "Groq",
     protocol: "openai-chat",
     url: "https://api.groq.com/openai/v1",
+  },
+  {
+    id: "aiapi-network",
+    brand: "aiapi-network",
+    provider: "",
+    name: "AI API (aiapi.network)",
+    protocol: "openai-chat",
+    url: "https://api.aiapi.network/v1",
   },
   {
     id: "antigravity-acp",
